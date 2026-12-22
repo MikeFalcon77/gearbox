@@ -7,11 +7,10 @@
 //! silent omission". It had one writer, no reader outside its own unit test, and
 //! no diagnostic code.
 //!
-//! The state is reachable only in a skew window -- the macro refuses an argument
-//! it does not know, so the platform lands one first and this parser catches up
-//! after -- which is exactly how `one_per_installation` arrived. The fixture
-//! here writes what that window looks like from this side: Rust carrying an
-//! argument the catalogue cannot account for.
+//! The attributes are read by the shared toolkit model now, so an argument the
+//! model does not know is the model's error at that argument, not a gap. The
+//! gap that remains is drift between the model and the catalogue: Rust carrying
+//! an argument the model reads and the catalogue has no field for.
 
 #![allow(
     clippy::unwrap_used,
@@ -68,12 +67,40 @@ fn found(catalogue: &Catalogue) -> Option<&gearbox_ir::Diagnostic> {
         .find(|d| d.code == DiagnosticCode::GapUnmodelledGearArgument)
 }
 
+/// An argument the toolkit model does not know is not a gap any more: the
+/// model the macro parses with rejects it, so the crate does not compile, and
+/// Gearbox says so at the argument instead of dropping it to read the rest.
 #[test]
-fn an_argument_this_tool_does_not_model_is_reported() {
+fn an_argument_the_model_does_not_know_is_an_error_at_that_argument() {
     let catalogue = catalogue(r#"name = "demo", capabilities = [system], something_new = "v""#);
+    assert!(found(&catalogue).is_none(), "not a gap: {catalogue:#?}");
+    let d = catalogue
+        .diagnostics
+        .iter()
+        .find(|d| d.code == DiagnosticCode::GdlEval)
+        .expect("the model's rejection is reported");
+    assert_eq!(d.severity, Severity::Error);
+    let location = d.location.as_ref().expect("located");
+    assert!(location.uri.ends_with("demo/src/lib.rs"), "{location:?}");
+    // `#[toolkit::gear(name = "demo", capabilities = [system], something_new`
+    assert_eq!(
+        (location.range.start.line, location.range.start.character),
+        (0, 56),
+        "at `something_new`"
+    );
+    assert!(
+        !catalogue.gears.contains_key(&GearId::new("demo").unwrap()),
+        "a declaration the macro rejects is not half-read into the catalogue"
+    );
+}
+
+/// What the model reads and the catalogue has no field for is the gap now.
+#[test]
+fn an_argument_the_catalogue_cannot_carry_is_reported() {
+    let catalogue = catalogue(r#"name = "demo", gts_publication(crates = [demo_sdk])"#);
     let d = found(&catalogue).expect("GBX0608");
     assert_eq!(d.severity, Severity::Warning);
-    assert!(d.message.contains("something_new"), "{}", d.message);
+    assert!(d.message.contains("gts_publication"), "{}", d.message);
     // The range's own contract: a claim about another repository has to cite
     // what it read. `every_runtime_gap_code_requires_evidence` enforces the
     // column; this enforces a value in it.
@@ -95,10 +122,12 @@ fn an_argument_this_tool_does_not_model_is_reported() {
 
 #[test]
 fn several_unmodelled_arguments_are_one_report_naming_all_of_them() {
-    let catalogue = catalogue(r#"name = "demo", first_new = 1, second_new = "two""#);
+    let catalogue = catalogue(
+        r#"name = "demo", lifecycle(stop_timeout_fn = "grace"), gts_publication(crates = [demo_sdk])"#,
+    );
     let d = found(&catalogue).expect("GBX0608");
     assert!(
-        d.message.contains("first_new") && d.message.contains("second_new"),
+        d.message.contains("lifecycle.stop_timeout_fn") && d.message.contains("gts_publication"),
         "{}",
         d.message
     );

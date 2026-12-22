@@ -7,7 +7,7 @@ use gearbox_gdl::GdlEngine;
 use gearbox_gdl::engine::FileIdentity;
 use gearbox_ir::{
     Catalogue, ContractDescriptor, ContractId, DesignGear, Diagnostic, DiagnosticCode, Diagnostics,
-    GearDescriptor, GearId, LoadStage, Location, PendingGear, RelPath,
+    GearDescriptor, GearId, LoadStage, Location, PendingGear, RelPath, RelatedLocation,
 };
 
 use crate::source::SourceRoot;
@@ -670,14 +670,12 @@ fn project_and_merge(
     let projected = match gearbox_project::project_gear(&site) {
         Ok(p) => p,
         Err(e) => {
-            diagnostics.push(
-                Diagnostic::error(
-                    DiagnosticCode::GdlEval,
-                    format!("cannot read the gear attribute in `{label}`: {e}"),
-                    "the attribute does not parse; the crate would not compile either",
-                )
-                .at(Location::file(identity.uri.clone())),
-            );
+            diagnostics.push(rejected_gear(
+                &label,
+                gearbox_project::source_location(&site.path, e.span()),
+                &identity.uri,
+                &e.to_string(),
+            ));
             return None;
         }
     };
@@ -709,29 +707,15 @@ fn project_and_merge(
 
     for sdk_dir in sdk_dirs {
         match scans.get(&sdk_dir) {
-            Ok(sdk_files) => match gearbox_project::project_contracts(&sdk_files) {
-                Ok(contracts) => {
-                    for contract in contracts {
-                        contracts_by_trait.insert(contract.trait_ident.clone(), contract);
-                    }
+            Ok(sdk_files) => {
+                let projection = gearbox_project::project_contracts(&sdk_files);
+                for contract in projection.contracts {
+                    contracts_by_trait.insert(contract.trait_ident.clone(), contract);
                 }
-                // A `#[toolkit::contract]` whose arguments do not parse means
-                // the SDK crate does not compile. Reporting it is the whole
-                // point: silently omitting the trait would resurface as every
-                // `provide`/`consume` naming it being "a trait nobody wrote".
-                Err(e) => diagnostics.push(
-                    Diagnostic::error(
-                        DiagnosticCode::GdlEval,
-                        format!(
-                            "the sdk crate `{}` has a `#[toolkit::contract]` whose arguments \
-                             do not parse: {e}",
-                            sdk_dir.display()
-                        ),
-                        "fix the attribute; the macro would reject it at compile time too",
-                    )
-                    .at(Location::file(identity.uri.clone())),
-                ),
-            },
+                for rejected in &projection.rejected {
+                    diagnostics.push(rejected_contract(&sdk_dir, &identity.uri, rejected));
+                }
+            }
             Err(e) => diagnostics.push(
                 Diagnostic::error(
                     DiagnosticCode::GdlEval,
@@ -856,6 +840,51 @@ fn project_and_merge(
         merged.client_uses = client_uses;
         merged
     })
+}
+
+/// A gear attribute the toolkit model rejects (GBX0102).
+///
+/// The model's own verdict, at the token it blamed: the macro rejects the same
+/// declaration, so that token is where a reader has to go. The description is
+/// where Gearbox came from, so it is the related location.
+fn rejected_gear(label: &str, at: Location, uri: &str, error: &str) -> Diagnostic {
+    Diagnostic::error(
+        DiagnosticCode::GdlEval,
+        format!("cannot read the gear attribute in `{label}`: {error}"),
+        "the toolkit model rejects this declaration, and the macro would too, so the crate \
+         does not compile; fix the attribute",
+    )
+    .at(at)
+    .with_related(RelatedLocation::new(
+        Location::file(uri.to_owned()),
+        "the description that points at this gear",
+    ))
+}
+
+/// A `#[toolkit::contract]` the toolkit model rejects (GBX0102).
+///
+/// It means the SDK crate does not compile. Each is reported where it is
+/// written: silently omitting the trait would resurface as every
+/// `provide`/`consume` naming it being "a trait nobody wrote".
+fn rejected_contract(
+    sdk_dir: &std::path::Path,
+    uri: &str,
+    rejected: &gearbox_project::RejectedDeclaration,
+) -> Diagnostic {
+    Diagnostic::error(
+        DiagnosticCode::GdlEval,
+        format!(
+            "the sdk crate `{}` has a `#[toolkit::contract]` the toolkit model rejects: {}",
+            sdk_dir.display(),
+            rejected.error
+        ),
+        "fix the attribute or the trait name; the macro would reject it at compile time too",
+    )
+    .at(rejected.location())
+    .with_related(RelatedLocation::new(
+        Location::file(uri.to_owned()),
+        "the description that names this sdk",
+    ))
 }
 
 /// Forget a declared unit chart that is not on disk (GBX0126).

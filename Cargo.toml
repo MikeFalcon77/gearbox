@@ -61,6 +61,16 @@ gearbox-project = { path = "crates/gearbox-project" }
 gearbox-cli = { path = "crates/gearbox-cli" }
 gearbox-rpc = { path = "crates/gearbox-rpc" }
 
+# The ToolKit attribute model (gears-rust ADR toolkit/0006): what
+# `#[toolkit::gear]`, `#[toolkit::contract]`, `#[toolkit::provides]` and
+# `#[toolkit::consumes]` mean, defined once and shared with the proc macros, so
+# Gearbox reads the attributes with the macros' own parser instead of a copy.
+#
+# PRE-RELEASE: the relative path is for local validation against a sibling
+# `gears-rust` checkout; the `version` is what a published build resolves once
+# the crate is on the registry and the `path` is dropped.
+toolkit-macro-model = { package = "cf-gears-toolkit-macro-model", version = "0.1.0", path = "../gears-rust/libs/toolkit-macro-model" }
+
 # GDL host. Exact pins: starlark is pre-1.0 and 0.14 broke hard from 0.13.
 starlark = "=0.14.2"
 starlark_syntax = "=0.14.2"
@@ -91,7 +101,10 @@ clap = { version = "4.5", features = ["derive"] }
 anyhow = "1"
 
 # Rust source projection
-syn = { version = "2", features = ["full", "extra-traits", "visit", "parsing"] }
+# syn 3, the major the ToolKit model is written against: the model takes
+# `syn::Attribute` / `syn::Generics` / `syn::ItemTrait` directly, so the whole
+# projection reads source with the same syn the macros parse with.
+syn = { version = "3", features = ["full", "extra-traits", "visit", "parsing"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 
 # Filesystem

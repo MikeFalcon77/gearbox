@@ -3,8 +3,13 @@
 //! The load-bearing fact here is that a contract's **kind is encoded in its Rust
 //! trait-name suffix**, and the kind determines whether the contract may cross a
 //! process boundary at all. That makes a whole class of placement error
-//! statically decidable, which is why this module mirrors the macro's
-//! classification rules character for character rather than approximating them.
+//! statically decidable.
+//!
+//! Classifying a trait name is not done here. The rule -- the four suffixes and
+//! the trailing `V<digits>` marker -- belongs to the toolkit attribute model in
+//! `gears-rust` (`toolkit_macro_model::contract`), which the macros and
+//! `gearbox-project` both call. This module used to carry a character-for-
+//! character copy, and a copy is exactly what can drift.
 
 use std::collections::BTreeSet;
 
@@ -66,60 +71,6 @@ impl ContractKind {
     #[must_use]
     pub const fn remote_capable(self) -> bool {
         matches!(self, Self::Api | Self::Backend)
-    }
-
-    /// Classify a Rust trait name by its suffix, ignoring a trailing major
-    /// marker so `PaymentApiV2` classifies exactly like `PaymentApi`.
-    #[must_use]
-    pub fn from_trait_name(name: &str) -> Option<Self> {
-        let base = strip_version_suffix(name);
-        // Order matters no more than it does in the macro: the four suffixes
-        // share no common tail.
-        if base.ends_with("Api") {
-            Some(Self::Api)
-        } else if base.ends_with("Embedded") {
-            Some(Self::Embedded)
-        } else if base.ends_with("Backend") {
-            Some(Self::Backend)
-        } else if base.ends_with("Extension") {
-            Some(Self::Extension)
-        } else {
-            None
-        }
-    }
-}
-
-/// Strip a trailing `V<digits>` major marker from a trait name.
-///
-/// Mirrors `toolkit_contract_macros::support::strip_version_suffix`: digits must
-/// actually be present, be preceded by `V`, and leave something in front of that
-/// `V` to classify. So `PaymentApiV2` yields `PaymentApi`, while `PaymentApi`,
-/// `V2`, and `Api2` are returned unchanged.
-#[must_use]
-pub fn strip_version_suffix(name: &str) -> &str {
-    let without_digits = name.trim_end_matches(|c: char| c.is_ascii_digit());
-    if without_digits.len() < name.len()
-        && without_digits.len() > 1
-        && without_digits.ends_with('V')
-    {
-        // `V` is ASCII, so trimming one byte lands on a char boundary.
-        &without_digits[..without_digits.len() - 1]
-    } else {
-        name
-    }
-}
-
-/// The major marker a trait name declares, lowercased (`PaymentApiV2` -> `v2`).
-///
-/// `None` when the name carries no marker, which the macro permits: an unmarked
-/// name is simply unconstrained by the declared version.
-#[must_use]
-pub fn version_marker(name: &str) -> Option<String> {
-    let stripped = strip_version_suffix(name);
-    if stripped.len() == name.len() {
-        None
-    } else {
-        Some(name[stripped.len()..].to_ascii_lowercase())
     }
 }
 
@@ -526,7 +477,10 @@ pub struct ProviderDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_factory: Option<String>,
 
-    /// The transports this provider offers. Always contains at least `Local`.
+    /// The transports this provider offers, as its `#[toolkit::provides]`
+    /// states them (the toolkit model's reading). `Local` when the attribute
+    /// lists none, and absent from an explicit list that leaves it out: a
+    /// gRPC-only provider has no in-process form.
     pub transports: BTreeSet<Transport>,
 
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

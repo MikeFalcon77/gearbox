@@ -564,7 +564,7 @@ fn default_impl_fields<'a>(files: &'a [RustFile], ident: &str) -> Vec<(String, &
         .filter(|imp| {
             imp.trait_
                 .as_ref()
-                .is_some_and(|(_, path, _)| last_segment(path) == "Default")
+                .is_some_and(|(path, _)| last_segment(path) == "Default")
                 && matches!(&*imp.self_ty, syn::Type::Path(p) if last_segment(&p.path) == ident)
         })
         .flat_map(struct_literal_fields)

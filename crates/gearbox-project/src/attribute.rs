@@ -19,13 +19,22 @@ use crate::scan::RustFile;
 pub struct AttributeSite<'a> {
     /// Path relative to the crate's `src/`, which is what `attr` narrows on.
     pub relative: PathBuf,
+    /// The file as scanned, for a diagnostic that points into it.
+    pub path: PathBuf,
     /// 1-based line, for a diagnostic a human will read.
     pub line: usize,
     /// The attribute itself.
     pub attr: &'a syn::Attribute,
-    /// The item it is attached to -- the struct whose kebab-case identifier
-    /// `#[toolkit::consumes]` derives its config key from.
+    /// The identifier of the item it is attached to (a struct or an enum) --
+    /// the one whose kebab-case `#[toolkit::consumes]` derives its config key
+    /// from.
     pub struct_ident: String,
+    /// The annotated item itself.
+    ///
+    /// Carried because the toolkit model reads the item, not just its
+    /// attributes: its identifier decides who owns a consumer's client, and its
+    /// generics decide whether `gts_publication(...)` is allowed.
+    pub item: &'a syn::Item,
     /// Every attribute on that item, `#[toolkit::gear]` included.
     ///
     /// Carried because the facts a gear declares are spread across sibling
@@ -77,41 +86,13 @@ pub enum LocateError {
     AttrEscapes(String),
 }
 
-/// Whether an attribute is one of ours, spelled `name`, `toolkit::name` or
-/// `gears_toolkit::name`.
-///
-/// Mirrors `is_gears_module_path` in the macro crate: both spellings appear in
-/// the wild, and matching only the qualified one would miss real gears.
-///
-/// One rule in one place. It used to be written out in four functions across
-/// two modules, so a fifth spelling had to be added four times and a copy that
-/// missed it made those facts read as absent rather than as an error. The idents
-/// are compared in place: `all_sites` asks this of every attribute on every
-/// struct and enum in the tree, doc comments included, so collecting the
-/// segments into a `Vec<String>` first allocated far more than the number of
-/// attributes that could ever match.
-pub(crate) fn is_toolkit_attribute(attr: &syn::Attribute, name: &str) -> bool {
-    let mut segments = attr.path().segments.iter();
-    let Some(first) = segments.next() else {
-        return false;
-    };
-    match (segments.next(), segments.next()) {
-        (None, _) => first.ident == name,
-        (Some(second), None) => {
-            (first.ident == "toolkit" || first.ident == "gears_toolkit") && second.ident == name
-        }
-        _ => false,
-    }
-}
-
 /// Whether an attribute's *last* segment is `name`, whatever qualifies it.
 ///
-/// The looser sibling of [`is_toolkit_attribute`], and deliberately a second
-/// rule rather than a divergence hiding in another module: the GTS attributes
-/// are re-exported from `toolkit_gts`, and the tree writes
-/// `#[toolkit_gts::gts_type_schema(..)]`, which the strict rule would read as
-/// somebody else's attribute. Both rules live here so the difference is a
-/// stated choice instead of two copies that drifted.
+/// For the GTS attributes, which are re-exported from `toolkit_gts` and written
+/// `#[toolkit_gts::gts_type_schema(..)]`. The four toolkit attributes are not
+/// matched here: which spellings of those count is the toolkit model's rule
+/// (`toolkit_macro_model::gear::is_gear_attribute`,
+/// `toolkit_macro_model::contract::is_contract_attribute`).
 pub(crate) fn is_attribute_named(attr: &syn::Attribute, name: &str) -> bool {
     attr.path()
         .segments
@@ -119,17 +100,24 @@ pub(crate) fn is_attribute_named(attr: &syn::Attribute, name: &str) -> bool {
         .is_some_and(|segment| segment.ident == name)
 }
 
-fn is_gear_attribute(attr: &syn::Attribute) -> bool {
-    is_toolkit_attribute(attr, "gear")
-}
-
-/// The identifier of the item an attribute is attached to.
-fn item_ident(item: &syn::Item) -> Option<String> {
-    match item {
-        syn::Item::Struct(s) => Some(s.ident.to_string()),
-        syn::Item::Enum(e) => Some(e.ident.to_string()),
-        _ => None,
-    }
+/// Where `span` sits in `path`, as a diagnostic location.
+///
+/// For a declaration the toolkit model rejects: the model's error carries the
+/// span of the offending token, and the place to send a reader is that token
+/// in the Rust file, not the description that led Gearbox there. proc-macro2
+/// lines are 1-based and LSP lines 0-based; columns are characters in both.
+#[must_use]
+pub fn source_location(path: &Path, span: proc_macro2::Span) -> gearbox_ir::Location {
+    let position = |at: proc_macro2::LineColumn| {
+        gearbox_ir::Position::new(
+            u32::try_from(at.line.saturating_sub(1)).unwrap_or(u32::MAX),
+            u32::try_from(at.column).unwrap_or(u32::MAX),
+        )
+    };
+    gearbox_ir::Location::new(
+        gearbox_ir::file_uri(path),
+        gearbox_ir::Range::new(position(span.start()), position(span.end())),
+    )
 }
 
 /// Every `#[toolkit::gear]` in `files`, in scan order.
@@ -260,20 +248,24 @@ fn all_sites(files: &[RustFile]) -> Vec<AttributeSite<'_>> {
     for file in files {
         let module_gated = module_path_is_gated(files, &file.relative);
         for item in &file.ast.items {
-            let attrs = match item {
-                syn::Item::Struct(s) => &s.attrs,
-                syn::Item::Enum(e) => &e.attrs,
+            let (attrs, ident) = match item {
+                syn::Item::Struct(s) => (&s.attrs, &s.ident),
+                // The macro takes a gear on an enum too, and the model reads
+                // it with the enum's generics.
+                syn::Item::Enum(e) => (&e.attrs, &e.ident),
                 _ => continue,
             };
             for attr in attrs {
-                if is_gear_attribute(attr) {
+                if toolkit_macro_model::gear::is_gear_attribute(attr) {
                     sites.push(AttributeSite {
                         relative: file.relative.clone(),
+                        path: file.path.clone(),
                         // proc-macro2 reports 1-based lines with the
                         // span-locations feature, which is what a reader wants.
                         line: attr.path().segments[0].ident.span().start().line,
                         attr,
-                        struct_ident: item_ident(item).unwrap_or_default(),
+                        struct_ident: ident.to_string(),
+                        item,
                         item_attrs: attrs,
                         module_gated,
                     });

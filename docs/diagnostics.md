@@ -1578,17 +1578,20 @@ A gear attribute argument the platform accepts and this tool does not
 model.
 
 **A field promised this and showed it to nobody.**
-`ProjectedGear::unmodelled` says it records unknown arguments "so a
+`ProjectedGear::unmodelled` said it recorded unknown arguments "so a
 future macro argument surfaces as a known gap instead of a silent
 omission", and it had one writer and no reader outside its own unit test,
 which said as much in a comment.
 
-It is non-empty only in a skew window, and that window is real rather
-than theoretical: `#[toolkit::gear]` refuses an argument it does not
-know, so the platform necessarily lands a new one first and this parser
-catches up after. That is exactly how `one_per_installation` arrived --
-ADR `cpt-gearbox-adr-one-per-installation` leans on this field by name
-while doing it.
+Since the attributes are read by the shared toolkit model (gears-rust
+ADR `toolkit/0006`) there is no second grammar to fall behind: an
+argument the model does not know is the model's error, reported at the
+argument (`GBX0102`), exactly as the macro refuses it. What remains is
+drift between the model and the catalogue -- an argument the model reads
+and the catalogue has no field for (`gts_publication`,
+`lifecycle.stop_timeout_fn`, `lifecycle.ready_warn_after`). That is how
+`one_per_installation` arrived too -- ADR
+`cpt-gearbox-adr-one-per-installation` leans on this field by name.
 
 In this range rather than `Validate` because it is not the description
 author's mistake: it is a claim about another repository -- that its

@@ -633,9 +633,12 @@ diagnostic_codes! {
     // makes an unmarked name unconstrained, because a v1 contract keeps its
     // unmarked name when v2 is added beside it. Reporting it would contradict
     // the platform's own decision, and the tree contains no instance, so it is
-    // recorded as a known gap rather than as a code. What *is* checked is that
-    // the projector's suffix and marker rules still agree with the macro's, in
-    // `crates/gearbox-ir/tests/contract_shape.rs`.
+    // recorded as a known gap rather than as a code. The projector has no
+    // suffix or marker rule of its own to drift: it reads contracts through
+    // `toolkit_macro_model::contract` (gears-rust ADR `toolkit/0006`), and a
+    // declaration the model rejects is reported at its location as GBX0102.
+    // `gearbox-project`'s `contract_tests` pin the outcomes the catalogue
+    // depends on.
 
     /// A selected gear crate has no `gear.gdl`.
     ValidateMissingDescription = "GBX0208", Validate, Error, false, "gear has no gear.gdl";
@@ -1426,17 +1429,20 @@ diagnostic_codes! {
     /// model.
     ///
     /// **A field promised this and showed it to nobody.**
-    /// `ProjectedGear::unmodelled` says it records unknown arguments "so a
+    /// `ProjectedGear::unmodelled` said it recorded unknown arguments "so a
     /// future macro argument surfaces as a known gap instead of a silent
     /// omission", and it had one writer and no reader outside its own unit test,
     /// which said as much in a comment.
     ///
-    /// It is non-empty only in a skew window, and that window is real rather
-    /// than theoretical: `#[toolkit::gear]` refuses an argument it does not
-    /// know, so the platform necessarily lands a new one first and this parser
-    /// catches up after. That is exactly how `one_per_installation` arrived --
-    /// ADR `cpt-gearbox-adr-one-per-installation` leans on this field by name
-    /// while doing it.
+    /// Since the attributes are read by the shared toolkit model (gears-rust
+    /// ADR `toolkit/0006`) there is no second grammar to fall behind: an
+    /// argument the model does not know is the model's error, reported at the
+    /// argument (`GBX0102`), exactly as the macro refuses it. What remains is
+    /// drift between the model and the catalogue -- an argument the model reads
+    /// and the catalogue has no field for (`gts_publication`,
+    /// `lifecycle.stop_timeout_fn`, `lifecycle.ready_warn_after`). That is how
+    /// `one_per_installation` arrived too -- ADR
+    /// `cpt-gearbox-adr-one-per-installation` leans on this field by name.
     ///
     /// In this range rather than `Validate` because it is not the description
     /// author's mistake: it is a claim about another repository -- that its

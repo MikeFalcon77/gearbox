@@ -1,11 +1,9 @@
-//! Contract classification and compatibility.
+//! Contract kinds and compatibility.
 //!
-//! The classification rules mirror
-//! `toolkit_contract_macros::{model::ContractKind::from_suffix,
-//! support::strip_version_suffix, support::version_marker}` in `gears-rust`.
-//! Gearbox must classify a trait name exactly as the macro does, because a
-//! disagreement means `gearbox validate` blesses a contract the compiler will
-//! reject, or rejects one it accepts.
+//! Classifying a trait name by its suffix is not tested here: the IR no longer
+//! carries that rule. It comes from `toolkit_macro_model::contract`, and
+//! `gearbox-project`'s `contract_tests` pins the outcomes the projection
+//! depends on.
 
 #![allow(
     clippy::unwrap_used,
@@ -19,72 +17,8 @@ use std::collections::BTreeSet;
 
 use gearbox_ir::{
     CargoRef, ContractDescriptor, ContractId, ContractKind, ContractVersion, GearId,
-    ProviderDescriptor, RelPath, Transport, strip_version_suffix, version_marker,
+    ProviderDescriptor, RelPath, Transport,
 };
-
-#[test]
-fn strips_only_a_genuine_major_marker() {
-    // Digits must be present, preceded by `V`, and leave something to classify.
-    assert_eq!(strip_version_suffix("PaymentApiV2"), "PaymentApi");
-    assert_eq!(strip_version_suffix("PaymentApiV10"), "PaymentApi");
-    assert_eq!(strip_version_suffix("PaymentApi"), "PaymentApi");
-
-    // No digits, so nothing to strip.
-    assert_eq!(strip_version_suffix("PaymentApiV"), "PaymentApiV");
-    // Nothing would remain in front of the `V`.
-    assert_eq!(strip_version_suffix("V2"), "V2");
-    // The digits are not preceded by `V`.
-    assert_eq!(strip_version_suffix("Api2"), "Api2");
-    // Lowercase `v` is not a marker.
-    assert_eq!(strip_version_suffix("Paymentv2"), "Paymentv2");
-}
-
-#[test]
-fn reads_the_major_marker_lowercased() {
-    assert_eq!(version_marker("PaymentApiV2").as_deref(), Some("v2"));
-    assert_eq!(version_marker("PaymentApiV10").as_deref(), Some("v10"));
-    assert_eq!(version_marker("PaymentApi"), None);
-    assert_eq!(version_marker("V2"), None);
-}
-
-#[test]
-fn classifies_by_suffix_ignoring_the_major_marker() {
-    use ContractKind::{Api, Backend, Embedded, Extension};
-    for (name, expected) in [
-        // The contracts that actually exist in gears-rust today.
-        ("PaymentApi", Api),
-        ("PaymentApiV2", Api),
-        ("PaymentsAuditApi", Api),
-        // The other three kinds are implemented in the runtime but unused there.
-        ("TypesRegistryEmbedded", Embedded),
-        ("StorageBackend", Backend),
-        ("StorageBackendV3", Backend),
-        ("AuditExtension", Extension),
-    ] {
-        assert_eq!(
-            ContractKind::from_trait_name(name),
-            Some(expected),
-            "`{name}` classified wrongly"
-        );
-    }
-}
-
-#[test]
-fn rejects_trait_names_with_no_recognised_suffix() {
-    // The macro makes this a compile error, so Gearbox must not accept it.
-    for name in [
-        "PaymentClient",
-        "PaymentApiRest",
-        "Payment",
-        "PaymentService",
-    ] {
-        assert_eq!(
-            ContractKind::from_trait_name(name),
-            None,
-            "`{name}` should not classify as any contract kind"
-        );
-    }
-}
 
 #[test]
 fn kind_determines_direction_and_reach() {
@@ -102,12 +36,6 @@ fn kind_determines_direction_and_reach() {
         assert_eq!(kind.remote_capable(), remote, "{kind:?}.remote_capable()");
         // Every kind either provides or requires, never both, never neither.
         assert_ne!(kind.provides(), kind.requires());
-    }
-
-    // Round-trip: a kind's suffix classifies back to that kind.
-    for kind in ContractKind::ALL {
-        let synthetic = format!("Some{}", kind.suffix());
-        assert_eq!(ContractKind::from_trait_name(&synthetic), Some(*kind));
     }
 }
 
@@ -178,18 +106,15 @@ fn sdk_ref() -> CargoRef {
     )
 }
 
+/// A `PaymentApi` descriptor. The base name and kind are given, not derived:
+/// deriving them from the trait name is the shared model's rule, not the IR's.
 fn descriptor(rust_path: &str, version: &str) -> ContractDescriptor {
-    let trait_ident = rust_path.rsplit_once("::").unwrap().1;
     ContractDescriptor {
-        id: ContractId::new(format!(
-            "api-contracts/{}@{version}",
-            strip_version_suffix(trait_ident)
-        ))
-        .unwrap(),
+        id: ContractId::new(format!("api-contracts/PaymentApi@{version}")).unwrap(),
         owner: GearId::new("api-contracts").unwrap(),
-        base_name: strip_version_suffix(trait_ident).to_owned(),
+        base_name: "PaymentApi".to_owned(),
         version: ContractVersion::parse(version).unwrap(),
-        kind: ContractKind::from_trait_name(trait_ident).unwrap(),
+        kind: ContractKind::Api,
         rust_path: rust_path.to_owned(),
         sdk: sdk_ref(),
         rest: None,

@@ -149,9 +149,15 @@ pub fn merge(
     // it falls back to the kebab-case of the struct identifier, and a mismatch
     // makes the consumer_wiring key unreachable. Gears that consume nothing are
     // unaffected -- three of the eight slice gears differ here harmlessly.
-    if !decl.consumes.is_empty() {
-        let derived = &projected.consumer_wiring_key;
-        if *derived != projected.name {
+    // The key is the toolkit model's `owner_gear`, per consumed contract.
+    if !decl.consumes.is_empty()
+        && let Some(derived) = projected
+            .consumes
+            .iter()
+            .map(|c| &c.owner_gear)
+            .find(|owner| **owner != projected.name)
+    {
+        {
             diagnostics.push(
                 Diagnostic::error(
                     DiagnosticCode::ValidateConsumerWiringMismatch,
@@ -168,7 +174,10 @@ pub fn merge(
                     ),
                 )
                 .at(Location::file(uri.to_owned()))
-                .with_evidence("libs/toolkit-contract-macros/src/consumes.rs:183"),
+                .with_evidence(
+                    "libs/toolkit-macro-model/src/contract/consumes.rs \
+                     (toolkit_macro_model::contract::consumes::owner_gear)",
+                ),
             );
         }
     }
@@ -1036,16 +1045,17 @@ fn report_front_doors(
 /// Say what the gear's attribute declares and this tool threw away.
 ///
 /// **`ProjectedGear::unmodelled` promised this and showed it to nobody.** Its
-/// doc says unknown arguments are recorded "so a future macro argument surfaces
+/// doc said unknown arguments were recorded "so a future macro argument surfaces
 /// as a known gap instead of a silent omission", and it had one writer, no
 /// reader outside its own unit test, and no diagnostic code. The projection
 /// dropped the field on the floor at exactly the point a report belongs.
 ///
-/// Non-empty only in a skew window, which is the ordinary way a fact arrives:
-/// `#[toolkit::gear]` refuses an argument it does not know, so the platform
-/// lands one first and this parser catches up afterwards. `one_per_installation`
-/// came that way, and ADR `cpt-gearbox-adr-one-per-installation` cites this
-/// field by name while describing it.
+/// Now that the toolkit model parses the attribute, an argument it does not
+/// know never reaches here -- the model rejects it at the argument. What does
+/// is drift between the model and the catalogue: an argument the model reads
+/// and `ProjectedGear` has no field for. `one_per_installation` arrived as such
+/// a gap, and ADR `cpt-gearbox-adr-one-per-installation` cites this field by
+/// name while describing it.
 fn report_unmodelled_arguments(
     uri: &str,
     id: &GearId,
@@ -1076,8 +1086,8 @@ fn report_unmodelled_arguments(
         )
         .at(Location::file(uri.to_owned()))
         .with_evidence(
-            "libs/toolkit-macros/src/lib.rs:429 (`unknown attribute parameter` -- the \
-             macro refuses what it does not know, so a name reaching here is one it took)",
+            "libs/toolkit-macro-model (`toolkit_macro_model::gear::GearDecl` -- the model \
+             the macro parses with reads this argument; the catalogue has no field for it)",
         )
         .with_help(
             "the platform knows something about this gear that the catalogue does not, so \

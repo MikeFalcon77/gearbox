@@ -18,4 +18,5 @@ serde_json.workspace = true
 syn.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+toolkit-macro-model.workspace = true
 walkdir.workspace = true

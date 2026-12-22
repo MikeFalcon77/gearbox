@@ -126,7 +126,7 @@ pub fn project_cluster_profiles(
     for file in files {
         for item in &file.ast.items {
             let syn::Item::Impl(imp) = item else { continue };
-            let Some((_, trait_path, _)) = imp.trait_.as_ref() else {
+            let Some((trait_path, _)) = imp.trait_.as_ref() else {
                 continue;
             };
             if trait_path

@@ -44,11 +44,11 @@ pub enum GtsError {
 
 /// Whether an attribute is `gts_type_schema`, however it is qualified.
 ///
-/// By last segment, and through the shared helper in [`crate::attribute`] so
-/// the rule is not a fifth private copy: the tree writes
-/// `#[toolkit_gts::gts_type_schema(..)]`, which the stricter
-/// `toolkit::`/`gears_toolkit::` rule the gear and contract attributes use
-/// would read as somebody else's attribute.
+/// By last segment, through the helper in [`crate::attribute`]: the tree
+/// writes `#[toolkit_gts::gts_type_schema(..)]`, which the toolkit model's
+/// stricter spelling rule for the gear and contract attributes would read as
+/// somebody else's attribute. The model does not cover this attribute, so the
+/// rule stays here.
 fn is_schema_attribute(attr: &syn::Attribute) -> bool {
     crate::attribute::is_attribute_named(attr, "gts_type_schema")
 }
