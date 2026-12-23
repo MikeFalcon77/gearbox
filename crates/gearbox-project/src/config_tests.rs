@@ -989,3 +989,185 @@ fn the_oidc_plugin_s_jwt_requires_claim_mapping() {
     let claim_mapping = named(&named(&projected, "jwt").fields, "claim_mapping");
     assert!(claim_mapping.required && claim_mapping.default.is_none());
 }
+
+// -- a config read handed to a typed helper ---------------------------------
+
+fn root(files: &[RustFile]) -> Option<String> {
+    project_config_root(files).unwrap_or_else(|e| panic!("root: {e:?}"))
+}
+
+fn rel_file(relative: &str, src: &str) -> RustFile {
+    RustFile {
+        path: PathBuf::from(relative),
+        relative: PathBuf::from(relative),
+        ast: syn::parse_file(src).expect("fixture parses"),
+    }
+}
+
+/// `Arc::new(..)` is not the crate's only `fn new`: the callee is resolved by
+/// its qualifier, so `Pool::new(opts: PoolOptions)` does not name a second
+/// root.
+#[test]
+fn a_type_qualified_call_resolves_only_to_that_type_s_function() {
+    let files = [file(
+        r"
+        pub struct PluginConfig { pub a: u32 }
+        pub struct PoolOptions { pub size: u32 }
+        pub struct Pool;
+        impl Pool { pub fn new(opts: PoolOptions) -> Self { Pool } }
+        impl Gear for P {
+            async fn init(&self, ctx: &GearCtx) -> Result<()> {
+                let cfg = Arc::new(ctx.config::<PluginConfig>()?);
+                Ok(())
+            }
+        }
+        ",
+    )];
+    assert_eq!(root(&files).as_deref(), Some("PluginConfig"));
+}
+
+/// `Policy::validated(..)` takes `Policy`'s function, not another type's of
+/// the same name.
+#[test]
+fn an_explicit_type_qualifier_picks_that_impl() {
+    let files = [file(
+        r"
+        pub struct PolicyConfig { pub a: u32 }
+        pub struct OtherConfig { pub b: u32 }
+        impl Policy { fn validated(cfg: PolicyConfig) -> Result<Self> { todo!() } }
+        impl Other { fn validated(cfg: OtherConfig) -> Result<Self> { todo!() } }
+        fn init(ctx: &GearCtx) -> Result<()> {
+            let p = Policy::validated(ctx.config_or_default()?)?;
+            Ok(())
+        }
+        ",
+    )];
+    assert_eq!(root(&files).as_deref(), Some("PolicyConfig"));
+}
+
+/// `Self::resolved(..)` is the enclosing `impl`'s type's function, even from a
+/// trait impl and with another type declaring the same name. The
+/// `oidc-authn-plugin` shape: a `Result` handed over through `.map_err(..)`,
+/// typed by the parameter's `Ok`.
+#[test]
+fn self_resolves_to_the_enclosing_impl_s_type() {
+    let files = [file(
+        r"
+        pub struct OidcConfig { pub issuer: String }
+        pub struct DecoyConfig { pub x: u32 }
+        impl Oidc {
+            fn resolved(cfg: anyhow::Result<OidcConfig>) -> anyhow::Result<Resolved> { todo!() }
+        }
+        impl Decoy {
+            fn resolved(cfg: anyhow::Result<DecoyConfig>) -> anyhow::Result<Resolved> { todo!() }
+        }
+        impl Gear for Oidc {
+            async fn init(&self, ctx: &GearCtx) -> anyhow::Result<()> {
+                let cfg = Self::resolved(ctx.config().map_err(anyhow::Error::from))?;
+                Ok(())
+            }
+        }
+        ",
+    )];
+    assert_eq!(root(&files).as_deref(), Some("OidcConfig"));
+}
+
+/// A bare `f` and a module path `checks::f` name free functions, never a
+/// method that happens to share the name.
+#[test]
+fn a_bare_or_module_qualified_call_resolves_to_a_free_function() {
+    let bare = [file(
+        r"
+        pub struct PolicyConfig { pub a: u32 }
+        pub struct OtherConfig { pub b: u32 }
+        fn validated(cfg: PolicyConfig) -> Result<PolicyConfig> { Ok(cfg) }
+        impl X { fn validated(&self, cfg: OtherConfig) {} }
+        fn init(ctx: &GearCtx) -> Result<()> {
+            let cfg = validated(ctx.config_or_default()?)?;
+            Ok(())
+        }
+        ",
+    )];
+    assert_eq!(root(&bare).as_deref(), Some("PolicyConfig"));
+
+    let qualified = [file(
+        r"
+        pub struct PolicyConfig { pub a: u32 }
+        mod checks { pub fn validated(cfg: super::PolicyConfig) -> Result<()> { Ok(()) } }
+        fn init(ctx: &GearCtx) -> Result<()> {
+            crate::checks::validated(ctx.config_or_default()?)?;
+            Ok(())
+        }
+        ",
+    )];
+    assert_eq!(root(&qualified).as_deref(), Some("PolicyConfig"));
+}
+
+/// A test helper sharing the production helper's name -- inline under
+/// `#[cfg(test)]`, as a `#[test]`-less fn in a test module, or in a test-only
+/// file -- neither makes the name ambiguous nor names a root.
+#[test]
+fn test_code_does_not_shadow_a_production_helper() {
+    let files = [
+        rel_file(
+            "lib.rs",
+            r"
+            pub struct PolicyConfig { pub a: u32 }
+            pub struct FixtureConfig { pub f: u32 }
+            fn validated(cfg: PolicyConfig) -> Result<PolicyConfig> { Ok(cfg) }
+            fn init(ctx: &GearCtx) -> Result<()> {
+                let cfg = validated(ctx.config_or_default()?)?;
+                Ok(())
+            }
+            #[cfg(test)]
+            mod tests {
+                fn validated(cfg: super::FixtureConfig) {}
+            }
+            #[cfg(test)]
+            fn validated(cfg: FixtureConfig) {}
+            #[cfg(test)]
+            mod test_support;
+            ",
+        ),
+        rel_file(
+            "test_support.rs",
+            r"
+            pub fn validated(cfg: crate::FixtureConfig) {}
+            fn seed(ctx: &GearCtx) { validated(ctx.config().unwrap()); }
+            ",
+        ),
+    ];
+    assert_eq!(root(&files).as_deref(), Some("PolicyConfig"));
+}
+
+/// The `construct` shape (review #1): a field of what an accessor named
+/// `config` returned is not a config read, so the helper's parameter type is
+/// not a second root.
+#[test]
+fn a_field_of_an_accessor_named_config_is_not_a_read() {
+    let files = [file(
+        r"
+        pub struct ConstructConfig { pub admission: AdmissionConfig }
+        pub struct AdmissionConfig { pub open: bool }
+        fn warn_open_lists(admission: &AdmissionConfig) {}
+        fn init(ctx: &GearCtx, cfg: &Validated) -> Result<()> {
+            let c = ctx.config_or_default::<ConstructConfig>()?.validated()?;
+            warn_open_lists(&cfg.config().admission);
+            Ok(())
+        }
+        ",
+    )];
+    assert_eq!(root(&files).as_deref(), Some("ConstructConfig"));
+}
+
+/// Review #1 and #2 against the real tree: `construct` has one root, and
+/// `oidc-authn-plugin` has one through `Self::resolved(..map_err(..))`.
+#[test]
+fn the_construct_and_oidc_roots_against_the_real_tree() {
+    let construct = require!(tree("gears/construct/construct"));
+    assert_eq!(root(&construct).as_deref(), Some("ConstructConfig"));
+    let oidc = require!(tree(
+        "gears/system/authn-resolver/plugins/oidc-authn-plugin"
+    ));
+    assert_eq!(root(&oidc).as_deref(), Some("OidcAuthNGearConfig"));
+}

@@ -206,7 +206,7 @@ fn impls(files: &[RustFile]) -> impl Iterator<Item = (&RustFile, &syn::ItemImpl)
 fn implements(imp: &syn::ItemImpl, trait_name: &str) -> bool {
     imp.trait_
         .as_ref()
-        .is_some_and(|(_, path, _)| last_segment(path) == trait_name)
+        .is_some_and(|(path, _)| last_segment(path) == trait_name)
 }
 
 /// The named method in an impl block.
@@ -505,7 +505,7 @@ pub fn project_provider_name(
 
     let func = impls(files)
         .filter(|(_, imp)| {
-            let is_provider_trait = imp.trait_.as_ref().is_some_and(|(_, path, _)| {
+            let is_provider_trait = imp.trait_.as_ref().is_some_and(|(path, _)| {
                 let name = last_segment(path);
                 name.starts_with("Cluster") && name.ends_with("Provider")
             });

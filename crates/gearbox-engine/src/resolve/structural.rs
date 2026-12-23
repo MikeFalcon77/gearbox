@@ -549,6 +549,85 @@ pub fn check_builtin_host_providers(
     }
 }
 
+/// A host gear publishing GTS documents to a registry the host spawns.
+///
+/// The runtime admits every non-empty publication during the host's
+/// preparation, before any application `init`, and starts its children only
+/// after that. A registry in a child cannot answer during preparation.
+/// The runtime rejects a child named for the registry immediately. When the
+/// registry shares another gear's worker, admission waits until it times out.
+///
+/// Check the publication itself so an explicit registry consumption and an
+/// inferred one both trigger the same diagnostic.
+pub fn check_publication_to_spawned_registry(
+    catalogue: &Catalogue,
+    partition: &Partition,
+    declaration: &DeploymentProfileDecl,
+    bindings: &[gearbox_ir::ResolvedBinding],
+    uri: &str,
+    diagnostics: &mut Diagnostics,
+) {
+    // Only a self-hosted host spawns children; elsewhere every application is
+    // started by its orchestrator and no publication waits on its parent.
+    if !matches!(declaration, DeploymentProfileDecl::SelfHosted { .. }) {
+        return;
+    }
+    let application =
+        |name: &ApplicationId| partition.applications.iter().find(|a| a.name == *name);
+    for binding in bindings
+        .iter()
+        .filter(|b| b.is_remote() && b.endpoint.is_none())
+    {
+        let Some(publication) = catalogue
+            .gears
+            .get(&binding.consumer)
+            .and_then(|g| g.gts_publication.as_ref())
+        else {
+            continue;
+        };
+        // An empty publication wires no registry client and waits on nothing.
+        if publication.crates.is_empty() && publication.entities.is_none() {
+            continue;
+        }
+        if publication.registry.as_ref() != Some(&binding.contract) {
+            continue;
+        }
+        let (Some(consumer), Some(provider)) = (
+            application(&binding.consumer_application),
+            application(&binding.provider_application),
+        ) else {
+            continue;
+        };
+        if consumer.kind != ApplicationKind::Host || !provider.is_worker() {
+            continue;
+        }
+        diagnostics.push(
+            Diagnostic::error(
+                DiagnosticCode::PublicationToSpawnedRegistry,
+                format!(
+                    "`{}` in host application `{}` publishes GTS documents to `{}` through `{}`, \
+                     but `{}` runs in worker `{}`, which the host spawns only after its publications are \
+                     admitted",
+                    binding.consumer,
+                    binding.consumer_application,
+                    binding.provider,
+                    binding.contract,
+                    binding.provider,
+                    binding.provider_application,
+                ),
+                format!(
+                    "bind the edge local -- `bind(consumer = \"{}\", contract = \"{}\", mode = \
+                     binding_mode.local)` -- or include `{}` in the host application, so the \
+                     registry runs in-process",
+                    binding.consumer, binding.contract, binding.provider,
+                ),
+            )
+            .with_evidence("libs/toolkit/src/runtime/host_runtime.rs:1176")
+            .at(Location(uri)),
+        );
+    }
+}
+
 /// Directory discovery needs two gears the description never names.
 ///
 /// Kubernetes with static discovery is the other case: addresses are pinned

@@ -65,6 +65,8 @@ fn gear(id: &str, deps: &[&str], caps: &[RuntimeCap]) -> GearDescriptor {
         runtime_caps: caps.iter().copied().collect(),
         colocated_deps: deps.iter().map(|d| gid(d)).collect(),
         lifecycle: None,
+        gts_publication: None,
+        feature_gears: std::collections::BTreeMap::new(),
         provides: Vec::new(),
         consumes: Vec::new(),
         requires: Vec::new(),

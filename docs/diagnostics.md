@@ -15,7 +15,7 @@ remedy at the point it is raised
 (`cpt-gearbox-nfr-actionable-diagnostics`), which is per-occurrence and
 so is not listed here.
 
-Codes: **125**.
+Codes: **128**.
 
 ## `GBX01xx` — Parsing and evaluating GDL
 
@@ -378,6 +378,7 @@ this, generation would stop at the missing file.
 | [GBX0213](#gbx0213) | error | offered Cargo feature is not declared by the crate |
 | [GBX0214](#gbx0214) | error | GDL dependencies differ from Rust |
 | [GBX0215](#gbx0215) | warning | code resolves a contract it does not declare |
+| [GBX0216](#gbx0216) | warning | a provided contract has no `provide(...)` in the description |
 
 ### GBX0206
 
@@ -499,6 +500,23 @@ at run time, or finds a client the composition never planned: whether it
 can be remote, and where its provider runs, are decided from declarations
 this call does not have. Read from syntax, so a warning.
 
+### GBX0216
+
+**a provided contract has no `provide(...)` in the description**
+
+A gear carries `#[toolkit::provides(contract = ...)]` and its
+description declares no `provide(...)` for that contract.
+
+The attribute is the fact (ADR `cpt-gearbox-adr-macro-projected-catalogue`):
+the runtime registers the provider whatever the description says, and a
+consumer elsewhere is bound to it. So the provider is projected from the
+attribute -- its transports as written -- against the contract another
+description already locates, and the resolver binds consumers to it. What
+is missing is only what `provide(...)` declares: the REST base path and the
+local factory, the generator's inputs. A contract no description locates
+gives the provider nothing to stand on, and no consumer edge can name it,
+so it is not reported.
+
 ## `GBX03xx` — Process topology and structural constraints
 
 | Code | Severity | Summary |
@@ -525,6 +543,7 @@ this call does not have. Read from syntax, so a warning.
 | [GBX0320](#gbx0320) | warning | two applications register the same directory name |
 | [GBX0325](#gbx0325) | error | a production profile breaks a production rule |
 | [GBX0326](#gbx0326) | error | a profile's platform auth cannot be applied |
+| [GBX0327](#gbx0327) | error | a selected Cargo feature compiles a gear the product does not plan |
 | [GBX0321](#gbx0321) | error | gear is at design maturity |
 | [GBX0322](#gbx0322) | warning | gear is experimental |
 | [GBX0323](#gbx0323) | info | gear is at preview |
@@ -847,6 +866,24 @@ which carries the platform credential to the hubs and workers, is not
 selected, or its `internal_auth` names another provider. Two answers to
 one question are not merged; the description keeps one.
 
+### GBX0327
+
+**a selected Cargo feature compiles a gear the product does not plan**
+
+A Cargo feature the product selects for a gear compiles another
+`#[toolkit::gear]` in the same crate -- one behind `#[cfg(feature = ...)]`
+that the description's own build leaves out -- and that gear is not
+described, or not in the product.
+
+Linking the crate registers every gear it compiles, so the binary would
+run a gear the lock knows nothing about: no placement, no configuration,
+no bindings, none of the checks a selected gear gets. gears-rust
+`cf-api-contracts` is the live case: `features = ["grpc-server"]` adds
+`api-contracts-grpc`. The catalogue evaluates each of the crate's
+features added to the description's build (`cfg(feature)`, `all`, `any`,
+`not`, with the crate's own feature implications); a gate needing two
+features at once that neither implies is not seen.
+
 ### GBX0321
 
 **gear is at design maturity**
@@ -903,6 +940,7 @@ available, not for new products.
 | [GBX0416](#gbx0416) | error | the `cluster` gear is in several applications of a Kubernetes profile |
 | [GBX0417](#gbx0417) | error | an application serving REST has no tenant authenticator |
 | [GBX0418](#gbx0418) | error | a remote cluster contract is not provided over gRPC |
+| [GBX0419](#gbx0419) | error | a host publishes GTS documents to a registry it spawns |
 
 ### GBX0401
 
@@ -1132,6 +1170,17 @@ provide the contract it needs over gRPC
 The SDK's remote client speaks gRPC to the primitive's service and to the
 profile service it resolves the scope through; a provider that does not
 declare them is a binding the runtime cannot make.
+
+### GBX0419
+
+**a host publishes GTS documents to a registry it spawns**
+
+The host publishes GTS documents to a registry in a worker it spawns.
+
+The host must finish publication before it starts any worker. Without
+a pinned endpoint, a registry in a worker cannot answer in time, even
+when a different gear anchors that worker. The runtime either rejects
+the binding during preparation or times out waiting for admission.
 
 ## `GBX05xx` — Cluster capabilities, providers and plugins
 
@@ -1578,17 +1627,24 @@ A gear attribute argument the platform accepts and this tool does not
 model.
 
 **A field promised this and showed it to nobody.**
-`ProjectedGear::unmodelled` says it records unknown arguments "so a
+`ProjectedGear::unmodelled` said it recorded unknown arguments "so a
 future macro argument surfaces as a known gap instead of a silent
 omission", and it had one writer and no reader outside its own unit test,
 which said as much in a comment.
 
-It is non-empty only in a skew window, and that window is real rather
-than theoretical: `#[toolkit::gear]` refuses an argument it does not
-know, so the platform necessarily lands a new one first and this parser
-catches up after. That is exactly how `one_per_installation` arrived --
-ADR `cpt-gearbox-adr-one-per-installation` leans on this field by name
-while doing it.
+Since the attributes are read by the shared toolkit model (gears-rust
+ADR `toolkit/0006`) there is no second grammar to fall behind: an
+argument the model does not know is the model's error, reported at the
+argument (`GBX0102`), exactly as the macro refuses it. What remains is
+drift between the model and the catalogue -- an argument the model reads
+and the catalogue has no field for (`lifecycle.stop_timeout_fn`,
+`lifecycle.ready_warn_after`). That is how `one_per_installation` and
+`gts_publication` arrived too -- ADR
+`cpt-gearbox-adr-one-per-installation` leans on this field by name.
+The same code covers what the catalogue carries but cannot place: a
+`gts_publication` with something to publish whose registry contract no
+described SDK locates, a consumption the runtime wires and the resolver
+cannot see.
 
 In this range rather than `Validate` because it is not the description
 author's mistake: it is a claim about another repository -- that its

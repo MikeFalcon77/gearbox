@@ -35,7 +35,8 @@ pub mod scan;
 mod test_corpus;
 
 pub use attribute::{
-    AttributeSite, LocateError, files_owned_by, gear_attribute_sites, locate_gear_attribute,
+    AttributeSite, LocateError, files_in_build, files_owned_by, gear_attribute_sites,
+    locate_gear_attribute, locate_gear_attribute_in_build, source_location,
 };
 pub use client_uses::project_client_uses;
 pub use cluster::{
@@ -47,11 +48,14 @@ pub use config::{
     ConfigField, ConfigFieldsError, ConfigRootError, project_config_fields, project_config_root,
 };
 pub use contract::{
-    ProjectedConsume, ProjectedContract, ProjectedProvide, project_consumes, project_contracts,
-    project_provides,
+    ContractProjection, ProjectedConsume, ProjectedContract, ProjectedProvide, RejectedDeclaration,
+    project_consumes, project_contracts, project_provides,
 };
 pub use error_enum::{ProjectedErrorEnum, ProjectedErrorVariant, project_error_enums};
-pub use gear::{ProjectedGear, ProjectedLifecycle, project_gear};
+pub use gear::{
+    ProjectedGear, ProjectedGtsPublication, ProjectedLifecycle, project_gear,
+    project_publisher_registry,
+};
 pub use gts::{GtsError, GtsType, gts_type_from_schema, project_gts_types};
 pub use manifest::{CrateManifest, ManifestError, project_manifest};
 pub use permissions::{ProjectedPermissions, project_permissions};

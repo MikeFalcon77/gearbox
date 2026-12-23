@@ -72,6 +72,7 @@ export * from "./GenerateParams";
 export * from "./GeneratePlanResult";
 export * from "./GitOrigin";
 export * from "./GrpcProjection";
+export * from "./GtsPublicationDecl";
 export * from "./GtsTypeDecl";
 export * from "./ImageRef";
 export * from "./Implementation";

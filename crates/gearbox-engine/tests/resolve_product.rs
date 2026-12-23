@@ -422,16 +422,15 @@ fn explanation_nodes_carry_declaration_origins() {
         "must not point at the first line of the file: {gateway_origin:?}"
     );
 
-    let types = graph
+    // `grpc-hub` is the product's one gear nobody names: api-gateway's `deps`
+    // pull it in. (`types-registry` used to be that example; it is named now,
+    // since nothing links it any more.)
+    let hub = graph
         .nodes
-        .get(&gearbox_ir::NodeId::new("gear:types-registry").unwrap())
-        .expect("types-registry node");
-    let types_origin = types.origin.as_ref().expect("colocated gear has origin");
-    assert!(
-        types_origin.uri.contains("gear.gdl"),
-        "{}",
-        types_origin.uri
-    );
+        .get(&gearbox_ir::NodeId::new("gear:grpc-hub").unwrap())
+        .expect("grpc-hub node");
+    let hub_origin = hub.origin.as_ref().expect("colocated gear has origin");
+    assert!(hub_origin.uri.contains("gear.gdl"), "{}", hub_origin.uri);
 }
 
 #[path = "support/resolve_fixtures.rs"]

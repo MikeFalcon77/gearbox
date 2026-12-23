@@ -8,6 +8,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { copyProduct, type ProductCopy } from "./fixtures/product-copy";
 import { restoreProducts } from "./fixtures/products-tree";
 
 import {
@@ -585,28 +586,6 @@ test.describe("a required config field says so", () => {
   // `configureGear` returns the form scoped to the Composition pane, because the
   // Inspector renders the same component and an unscoped marker matches twice.
 
-  test("a field the gear requires and does not default is marked", async ({ studio }) => {
-    // `event-broker` is the corpus's one gear that exercises this:
-    // `EventBrokerConfig` carries no container `#[serde(default)]`, so `mode`
-    // and `default_storage_backend` are required, and neither default is a
-    // literal the projector can read. Engine-side the same pair is what
-    // `GBX0120` reports.
-    await openProductById(studio.page, "configurable-gears", "dev");
-    const form = await configureGear(studio.page, "event-broker");
-
-    for (const field of ["mode", "default_storage_backend"]) {
-      await expect(
-        form.locator(`[data-config-field-required="${field}"]`),
-        `${field} is required with no default, so it must be marked`,
-      ).toHaveCount(1, { timeout: 30_000 });
-    }
-    // Said in words as well as by the glyph: a `title` on an empty span reaches
-    // nobody using a screen reader.
-    await expect(form.locator('[data-config-field-required="mode"] .gbx-sr-only')).toHaveText(
-      "required",
-    );
-  });
-
   test("a gear whose config all defaults is marked nowhere", async ({ studio }) => {
     // The negative control, and the reason this pair exists: `grpc-hub` looks
     // like a gear that ought to demand a listen address, and it demands
@@ -624,44 +603,58 @@ test.describe("a required config field says so", () => {
     await expect(form.locator("[data-config-field-required]")).toHaveCount(0);
   });
 
-  test("the note and the placeholder say it in words too", async ({ studio }) => {
-    // The marker is a glyph, and a glyph is not an explanation. Both of the
-    // other two surfaces that carry the same fact had no coverage at all, so
-    // either could have been deleted silently -- which is the whole reason this
-    // describe exists.
-    const { page } = studio;
-    await openProductById(page, "configurable-gears", "dev");
-    const form = await configureGear(page, "event-broker");
+  // Event Broker supplies the enum. File Parser supplies a required string
+  // without a default. Only the test product needs both gears.
+  test.describe("required enum and string inputs", () => {
+    let copy: ProductCopy;
 
-    for (const field of ["mode", "default_storage_backend"]) {
-      await expect(
-        form.locator(`[data-config-field-missing="${field}"]`),
-        `${field} is required with no default, so it must say so in words`,
-      ).toHaveText("required, and the gear declares no default");
-      // **And the provenance beside it must not contradict it.** These carried
-      // `the gear's default` over that same note, because "nobody sets this
-      // key" and "the gear supplies one" were one word. A person reading both
-      // could not tell whether a value was needed.
-      await expect(
-        form.locator(`[data-config-field="${field}"]`),
-        `${field} has no default, so nothing here may say it has one`,
-      ).toHaveAttribute("data-config-provenance", "unset");
-      await expect(
-        form.locator(`[data-config-field="${field}"] [data-config-provenance-label]`),
-      ).toHaveText("not configured · required");
+    test.beforeEach(() => {
+      copy = copyProduct(REPO, "configurable-gears", "required-inputs", (text) =>
+        text.replace(
+          'use_gear("event-broker",',
+          'use_gear("file-parser", source = "gears-rust"),\n        use_gear("event-broker",',
+        ),
+      );
+    });
+
+    test.afterEach(() => {
+      copy?.dispose();
+    });
+
+    for (const [gear, field] of [
+      ["event-broker", "mode"],
+      ["file-parser", "allowed_local_base_dir"],
+    ] as const) {
+      test(`${field} has a required marker, note and placeholder`, async ({ freshStudio }) => {
+        const { page } = freshStudio;
+        await openProductById(page, copy.id, "dev");
+        const form = await configureGear(page, gear);
+        const marker = form.locator(`[data-config-field-required="${field}"]`);
+        await expect(marker).toHaveCount(1, { timeout: 30_000 });
+        await expect(marker.locator(".gbx-sr-only")).toHaveText("required");
+        await expect(
+          form.locator(`[data-config-field-missing="${field}"]`),
+          `${field} is required with no default, so it must say so in words`,
+        ).toHaveText("required, and the gear declares no default");
+        // **And the provenance beside it must not contradict it.** These carried
+        // `the gear's default` over that same note, because "nobody sets this
+        // key" and "the gear supplies one" were one word. A person reading both
+        // could not tell whether a value was needed.
+        await expect(
+          form.locator(`[data-config-field="${field}"]`),
+          `${field} has no default, so nothing here may say it has one`,
+        ).toHaveAttribute("data-config-provenance", "unset");
+        await expect(
+          form.locator(`[data-config-field="${field}"] [data-config-provenance-label]`),
+        ).toHaveText("not configured · required");
+        const row = form.locator(`[data-config-field="${field}"]`);
+        if (field === "mode") {
+          await expect(row.locator('select option[value=""]')).toHaveText("required");
+        } else {
+          await expect(row.locator("input")).toHaveAttribute("placeholder", "required");
+        }
+      });
     }
-
-    // The placeholder reaches the two kinds by different routes, so both are
-    // asserted: an enum has no `placeholder` attribute to carry it, and shows
-    // it as the text of the empty option that means "left alone".
-    await expect(
-      form.locator('[data-config-field="mode"] select option[value=""]'),
-      "an enum carries the placeholder as its empty option",
-    ).toHaveText("required");
-    await expect(
-      form.locator('[data-config-field="default_storage_backend"] input'),
-      "a string field carries it as the attribute",
-    ).toHaveAttribute("placeholder", "required");
   });
 });
 

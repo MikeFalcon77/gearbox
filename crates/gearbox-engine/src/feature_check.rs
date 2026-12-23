@@ -102,3 +102,67 @@ pub fn check(
         }
     }
 }
+
+/// Report a selected feature that compiles a gear the product does not plan
+/// (GBX0327).
+///
+/// The crate's other gears behind `#[cfg(feature = ...)]` are projected per
+/// feature (`GearDescriptor::feature_gears`); the build here is the
+/// description's plus what `use_gear(features = ...)` adds. Linking the crate
+/// registers what it compiles, so such a gear has to be described and in the
+/// product (`planned`: the closure being resolved) to be placed, configured
+/// and checked like any other.
+pub fn check_gated_gears(
+    catalogue: &Catalogue,
+    intent: &ProductIntent,
+    planned: &dyn Fn(&gearbox_ir::GearId) -> bool,
+    uri: &str,
+    diagnostics: &mut Diagnostics,
+) {
+    for selection in &intent.selected_gears {
+        let Some(gear) = catalogue.gears.get(&selection.gear) else {
+            continue;
+        };
+        let mut compiled: std::collections::BTreeMap<&str, &str> =
+            std::collections::BTreeMap::new();
+        for wanted in &selection.features {
+            for name in gear.feature_gears.get(wanted).into_iter().flatten() {
+                compiled.entry(name.as_str()).or_insert(wanted.as_str());
+            }
+        }
+        for (name, feature) in compiled {
+            let described = gearbox_ir::GearId::new(name)
+                .ok()
+                .filter(|id| catalogue.gears.contains_key(id));
+            let why = match &described {
+                None => "no description in the catalogue declares it",
+                Some(id) if !planned(id) => "it is described, but not in this product",
+                Some(_) => continue,
+            };
+            let help = if described.is_some() {
+                format!("select `{name}` with `use_gear`, or drop `{feature}`")
+            } else {
+                format!(
+                    "drop `{feature}` from this gear's `features`, or describe `{name}` (a \
+                     `gear.gdl` naming its attribute with `attr`) and select it"
+                )
+            };
+            diagnostics.push(
+                Diagnostic::error(
+                    DiagnosticCode::TopologyFeatureCompilesUnplannedGear,
+                    format!(
+                        "`{}` selects the Cargo feature `{feature}`, which compiles the gear \
+                         `{name}` in the same crate; {why}, so the binary would register a gear \
+                         the lock does not place, configure or bind",
+                        selection.gear
+                    ),
+                    help,
+                )
+                .at(gearbox_ir::Location::or_file(
+                    selection.declared_at.as_ref(),
+                    uri,
+                )),
+            );
+        }
+    }
+}

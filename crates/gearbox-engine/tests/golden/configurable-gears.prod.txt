@@ -49,6 +49,10 @@ path = "<gears-rust>/gears/system/event-broker/event-broker"
 package = "cf-gears-grpc-hub"
 path = "<gears-rust>/gears/system/grpc-hub"
 
+[dependencies.static_authn_plugin]
+package = "cf-gears-static-authn-plugin"
+path = "<gears-rust>/gears/system/authn-resolver/plugins/static-authn-plugin"
+
 [dependencies.static_authz_plugin]
 package = "cf-gears-static-authz-plugin"
 path = "<gears-rust>/gears/system/authz-resolver/plugins/static-authz-plugin"
@@ -133,6 +137,9 @@ gears:
   grpc-hub:
     config:
       listen_addr: 0.0.0.0:50051
+  static-authn-plugin:
+    config:
+      mode: accept_all
   static-authz-plugin:
     config: {}
   static-tr-plugin:
@@ -221,6 +228,9 @@ gears:
   grpc-hub:
     config:
       listen_addr: 0.0.0.0:50051
+  static-authn-plugin:
+    config:
+      mode: accept_all
   static-authz-plugin:
     config: {}
   static-tr-plugin:
@@ -1333,10 +1343,7 @@ runtime_caps = [
     "rest_host",
     "stateful",
 ]
-colocated_deps = [
-    "authn-resolver",
-    "grpc-hub",
-]
+colocated_deps = ["grpc-hub"]
 
 [gears.api-gateway.package]
 crate_name = "cf-gears-api-gateway"
@@ -1353,8 +1360,7 @@ id = "authn-resolver"
 source = "gears-rust"
 gdl_path = "gears/system/authn-resolver/authn-resolver/gear.gdl"
 crate_dir = "gears/system/authn-resolver/authn-resolver"
-runtime_caps = ["system"]
-colocated_deps = ["types-registry"]
+runtime_caps = ["rest"]
 
 [gears.authn-resolver.package]
 crate_name = "cf-gears-authn-resolver"
@@ -1364,19 +1370,14 @@ default_features = true
 link = ["authn_resolver"]
 
 [[gears.authn-resolver.selected_by]]
-reason = "colocated_by"
-gear = "api-gateway"
+reason = "selected"
 
 [gears.authz-resolver]
 id = "authz-resolver"
 source = "gears-rust"
 gdl_path = "gears/system/authz-resolver/authz-resolver/gear.gdl"
 crate_dir = "gears/system/authz-resolver/authz-resolver"
-runtime_caps = [
-    "rest",
-    "system",
-]
-colocated_deps = ["types-registry"]
+runtime_caps = ["rest"]
 
 [gears.authz-resolver.package]
 crate_name = "cf-gears-authz-resolver"
@@ -1410,10 +1411,6 @@ link = ["cluster"]
 [[gears.cluster.selected_by]]
 reason = "selected"
 
-[[gears.cluster.selected_by]]
-reason = "colocated_by"
-gear = "event-broker"
-
 [gears.event-broker]
 id = "event-broker"
 source = "gears-rust"
@@ -1423,10 +1420,6 @@ runtime_caps = [
     "db",
     "rest",
     "stateful",
-]
-colocated_deps = [
-    "cluster",
-    "types-registry",
 ]
 
 [gears.event-broker.package]
@@ -1464,12 +1457,32 @@ reason = "selected"
 reason = "colocated_by"
 gear = "api-gateway"
 
+[gears.static-authn-plugin]
+id = "static-authn-plugin"
+source = "gears-rust"
+gdl_path = "gears/system/authn-resolver/plugins/static-authn-plugin/gear.gdl"
+crate_dir = "gears/system/authn-resolver/plugins/static-authn-plugin"
+
+[gears.static-authn-plugin.package]
+crate_name = "cf-gears-static-authn-plugin"
+lib_ident = "static_authn_plugin"
+path = "gears/system/authn-resolver/plugins/static-authn-plugin"
+default_features = true
+link = ["static_authn_plugin"]
+
+[[gears.static-authn-plugin.selected_by]]
+reason = "plugin_of"
+host = "authn-resolver"
+profile = "prod"
+
+[gears.static-authn-plugin.config]
+mode = "accept_all"
+
 [gears.static-authz-plugin]
 id = "static-authz-plugin"
 source = "gears-rust"
 gdl_path = "gears/system/authz-resolver/plugins/static-authz-plugin/gear.gdl"
 crate_dir = "gears/system/authz-resolver/plugins/static-authz-plugin"
-colocated_deps = ["types-registry"]
 
 [gears.static-authz-plugin.package]
 crate_name = "cf-gears-static-authz-plugin"
@@ -1488,7 +1501,6 @@ id = "static-tr-plugin"
 source = "gears-rust"
 gdl_path = "gears/system/tenant-resolver/plugins/static-tr-plugin/gear.gdl"
 crate_dir = "gears/system/tenant-resolver/plugins/static-tr-plugin"
-colocated_deps = ["types-registry"]
 
 [gears.static-tr-plugin.package]
 crate_name = "cf-gears-static-tr-plugin"
@@ -1507,8 +1519,6 @@ id = "tenant-resolver"
 source = "gears-rust"
 gdl_path = "gears/system/tenant-resolver/tenant-resolver/gear.gdl"
 crate_dir = "gears/system/tenant-resolver/tenant-resolver"
-runtime_caps = ["system"]
-colocated_deps = ["types-registry"]
 
 [gears.tenant-resolver.package]
 crate_name = "cf-gears-tenant-resolver"
@@ -1542,43 +1552,20 @@ link = ["types_registry"]
 [[gears.types-registry.selected_by]]
 reason = "selected"
 
-[[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "authn-resolver"
-
-[[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "authz-resolver"
-
-[[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "event-broker"
-
-[[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "static-authz-plugin"
-
-[[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "static-tr-plugin"
-
-[[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "tenant-resolver"
-
 [[applications]]
 name = "api-gateway"
 kind = "host"
 anchor = "api-gateway"
 gears = [
-    "types-registry",
-    "authn-resolver",
     "grpc-hub",
     "api-gateway",
+    "authn-resolver",
     "authz-resolver",
     "cluster",
     "event-broker",
     "tenant-resolver",
+    "types-registry",
+    "static-authn-plugin",
     "static-authz-plugin",
     "static-tr-plugin",
 ]
@@ -1612,6 +1599,51 @@ repository = "gbx-api-gateway"
 tag = "0.1.0"
 
 [[bindings]]
+consumer = "api-gateway"
+consumer_application = "api-gateway"
+contract = "authn-resolver/AuthNResolverApi@v1"
+provider = "authn-resolver"
+provider_application = "api-gateway"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "authn-resolver"
+consumer_application = "api-gateway"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
+provider_application = "api-gateway"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "authz-resolver"
+consumer_application = "api-gateway"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
+provider_application = "api-gateway"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
 consumer = "event-broker"
 consumer_application = "api-gateway"
 contract = "authz-resolver/AuthZResolverApi@v1"
@@ -1628,6 +1660,81 @@ choice = "explicit"
 
 [bindings.selected.selected.value]
 mode = "local"
+
+[[bindings]]
+consumer = "event-broker"
+consumer_application = "api-gateway"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
+provider_application = "api-gateway"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "static-authn-plugin"
+consumer_application = "api-gateway"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
+provider_application = "api-gateway"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "static-authz-plugin"
+consumer_application = "api-gateway"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
+provider_application = "api-gateway"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "static-tr-plugin"
+consumer_application = "api-gateway"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
+provider_application = "api-gateway"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "tenant-resolver"
+consumer_application = "api-gateway"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
+provider_application = "api-gateway"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
 
 [[cluster]]
 scope = "event-broker"
@@ -1673,62 +1780,62 @@ choice = "auto"
 via = "provider"
 name = "postgres"
 
-[[cuttable_if_declared]]
-consumer = "event-broker"
-provider = "cluster"
-contract = "cluster/ClusterCacheApi@v1"
-blocked_by = "undeclared-hub-edge"
-suggested_edit = '#[toolkit::consumes(contract = cluster_sdk::ClusterCacheApi, from = "cluster")]'
-file = "gears/system/event-broker/event-broker"
-
-[cuttable_if_declared.estimated_savings]
-gears_moved = 0
-binary_gears_removed = 0
-
-[[cuttable_if_declared]]
-consumer = "event-broker"
-provider = "cluster"
-contract = "cluster/ClusterProfileApi@v1"
-blocked_by = "undeclared-hub-edge"
-suggested_edit = '#[toolkit::consumes(contract = cluster_sdk::ClusterProfileApi, from = "cluster")]'
-file = "gears/system/event-broker/event-broker"
-
-[cuttable_if_declared.estimated_savings]
-gears_moved = 0
-binary_gears_removed = 0
-
-[[cuttable_if_declared]]
-consumer = "event-broker"
-provider = "cluster"
-contract = "cluster/DistributedLockApi@v1"
-blocked_by = "undeclared-hub-edge"
-suggested_edit = '#[toolkit::consumes(contract = cluster_sdk::DistributedLockApi, from = "cluster")]'
-file = "gears/system/event-broker/event-broker"
-
-[cuttable_if_declared.estimated_savings]
-gears_moved = 0
-binary_gears_removed = 0
-
-[[cuttable_if_declared]]
-consumer = "event-broker"
-provider = "cluster"
-contract = "cluster/LeaderElectionApi@v1"
-blocked_by = "undeclared-hub-edge"
-suggested_edit = '#[toolkit::consumes(contract = cluster_sdk::LeaderElectionApi, from = "cluster")]'
-file = "gears/system/event-broker/event-broker"
-
-[cuttable_if_declared.estimated_savings]
-gears_moved = 0
-binary_gears_removed = 0
-
 [[provenance]]
 from = "application:api-gateway"
 to = "gear:api-gateway"
 kind = "derived-from"
-because = "application `api-gateway` is the co-location closure of `api-gateway`: the 10 gears that `deps` links to it, in one binary"
+because = "application `api-gateway` is the co-location closure of `api-gateway`: the 11 gears that `deps` links to it, in one binary"
+
+[[provenance]]
+from = "binding:api-gateway|authn-resolver/AuthNResolverApi@v1"
+to = "application:api-gateway"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `api-gateway` and the provider in `api-gateway`"
+
+[[provenance]]
+from = "binding:authn-resolver|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:api-gateway"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `api-gateway` and the provider in `api-gateway`"
+
+[[provenance]]
+from = "binding:authz-resolver|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:api-gateway"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `api-gateway` and the provider in `api-gateway`"
 
 [[provenance]]
 from = "binding:event-broker|authz-resolver/AuthZResolverApi@v1"
+to = "application:api-gateway"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `api-gateway` and the provider in `api-gateway`"
+
+[[provenance]]
+from = "binding:event-broker|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:api-gateway"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `api-gateway` and the provider in `api-gateway`"
+
+[[provenance]]
+from = "binding:static-authn-plugin|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:api-gateway"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `api-gateway` and the provider in `api-gateway`"
+
+[[provenance]]
+from = "binding:static-authz-plugin|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:api-gateway"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `api-gateway` and the provider in `api-gateway`"
+
+[[provenance]]
+from = "binding:static-tr-plugin|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:api-gateway"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `api-gateway` and the provider in `api-gateway`"
+
+[[provenance]]
+from = "binding:tenant-resolver|types-registry/PlatformTypesRegistryApi@v1"
 to = "application:api-gateway"
 kind = "derived-from"
 because = "the binding is local because the consumer is in `api-gateway` and the provider in `api-gateway`"
@@ -1777,9 +1884,9 @@ because = "`api-gateway` is named in the product description"
 
 [[provenance]]
 from = "gear:authn-resolver"
-to = "gear:api-gateway"
-kind = "colocated-by"
-because = "`api-gateway` names `authn-resolver` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
+to = "product:configurable-gears"
+kind = "declared"
+because = "`authn-resolver` is named in the product description"
 
 [[provenance]]
 from = "gear:authz-resolver"
@@ -1794,22 +1901,10 @@ kind = "declared"
 because = "`cluster` is named in the product description"
 
 [[provenance]]
-from = "gear:cluster"
-to = "gear:event-broker"
-kind = "colocated-by"
-because = "`event-broker` names `cluster` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
 from = "gear:event-broker"
 to = "product:configurable-gears"
 kind = "declared"
 because = "`event-broker` is named in the product description"
-
-[[provenance]]
-from = "gear:event-broker"
-to = "gear:cluster"
-kind = "constrained-by"
-because = "cannot be separated: the dependency is a direct type-keyed lookup rather than a declared contract, so a boundary would fail at run time"
 
 [[provenance]]
 from = "gear:grpc-hub"
@@ -1822,6 +1917,12 @@ from = "gear:grpc-hub"
 to = "gear:api-gateway"
 kind = "colocated-by"
 because = "`api-gateway` names `grpc-hub` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
+
+[[provenance]]
+from = "gear:static-authn-plugin"
+to = "gear:authn-resolver"
+kind = "selected-by"
+because = "`static-authn-plugin` is selected as a plugin of `authn-resolver` for profile `prod`"
 
 [[provenance]]
 from = "gear:static-authz-plugin"
@@ -1847,67 +1948,12 @@ to = "product:configurable-gears"
 kind = "declared"
 because = "`types-registry` is named in the product description"
 
-[[provenance]]
-from = "gear:types-registry"
-to = "gear:authn-resolver"
-kind = "colocated-by"
-because = "`authn-resolver` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
-from = "gear:types-registry"
-to = "gear:authz-resolver"
-kind = "colocated-by"
-because = "`authz-resolver` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
-from = "gear:types-registry"
-to = "gear:event-broker"
-kind = "colocated-by"
-because = "`event-broker` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
-from = "gear:types-registry"
-to = "gear:static-authz-plugin"
-kind = "colocated-by"
-because = "`static-authz-plugin` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
-from = "gear:types-registry"
-to = "gear:static-tr-plugin"
-kind = "colocated-by"
-because = "`static-tr-plugin` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
-from = "gear:types-registry"
-to = "gear:tenant-resolver"
-kind = "colocated-by"
-because = "`tenant-resolver` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
 [permissions]
 "events.consume" = ["*"]
 "events.producers.manage" = ["*"]
 "events.publish" = ["*"]
 "events.topics.read" = ["*"]
 "events.types.read" = ["*"]
-
-[[diagnostics]]
-code = "GBX0120"
-severity = "warning"
-message = "`event-broker` requires `default_storage_backend` and `EventBrokerConfig` declares no default for it, and this description sets no value"
-subject = "gear:event-broker"
-config_key = "default_storage_backend"
-help = "set `default_storage_backend` in this gear's `config = {...}`, or the generated file will be missing a field the gear's loader refuses at startup"
-
-[diagnostics.location]
-uri = "file://<repo>/products/configurable-gears/product.gdl"
-
-[diagnostics.location.range.start]
-line = 64
-character = 8
-
-[diagnostics.location.range.end]
-line = 64
-character = 55
 
 [[diagnostics]]
 code = "GBX0120"
@@ -1921,11 +1967,11 @@ help = "set `mode` in this gear's `config = {...}`, or the generated file will b
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 64
+line = 65
 character = 8
 
 [diagnostics.location.range.end]
-line = 64
+line = 65
 character = 55
 
 [[diagnostics]]
@@ -2031,6 +2077,23 @@ line = 0
 character = 0
 
 [[diagnostics]]
+code = "GBX0325"
+severity = "warning"
+message = "profile `prod` breaks a production rule: `static-authn-plugin` in `accept_all` mode authenticates every request (ADR-0011 section 3)"
+help = "allowed because the profile is `development = True`; a production profile refuses it"
+
+[diagnostics.location]
+uri = "file://<repo>/products/configurable-gears/product.gdl"
+
+[diagnostics.location.range.start]
+line = 45
+character = 8
+
+[diagnostics.location.range.end]
+line = 55
+character = 9
+
+[[diagnostics]]
 code = "GBX0323"
 severity = "info"
 message = "`api-gateway` is at preview: usable, but not declared stable"
@@ -2040,29 +2103,29 @@ help = "nothing to do for now; this says what the product depends on"
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 97
+line = 98
 character = 8
 
 [diagnostics.location.range.end]
-line = 97
+line = 98
 character = 54
 
 [[diagnostics]]
 code = "GBX0323"
 severity = "info"
-message = "`authn-resolver` (co-located by `api-gateway`) is at preview: usable, but not declared stable"
+message = "`authn-resolver` is at preview: usable, but not declared stable"
 help = "nothing to do for now; this says what the product depends on"
 
 [diagnostics.location]
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 0
-character = 0
+line = 109
+character = 8
 
 [diagnostics.location.range.end]
-line = 0
-character = 0
+line = 110
+character = 87
 
 [[diagnostics]]
 code = "GBX0323"
@@ -2074,28 +2137,28 @@ help = "nothing to do for now; this says what the product depends on"
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 101
+line = 102
 character = 8
 
 [diagnostics.location.range.end]
-line = 102
+line = 103
 character = 54
 
 [[diagnostics]]
 code = "GBX0323"
 severity = "info"
-message = "`cluster` (co-located by `event-broker`) is at preview: usable, but not declared stable"
+message = "`cluster` is at preview: usable, but not declared stable"
 help = "nothing to do for now; this says what the product depends on"
 
 [diagnostics.location]
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 89
+line = 90
 character = 8
 
 [diagnostics.location.range.end]
-line = 89
+line = 90
 character = 50
 
 [[diagnostics]]
@@ -2108,11 +2171,11 @@ help = "nothing to do for now; this says what the product depends on"
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 64
+line = 65
 character = 8
 
 [diagnostics.location.range.end]
-line = 64
+line = 65
 character = 55
 
 [[diagnostics]]
@@ -2125,12 +2188,29 @@ help = "nothing to do for now; this says what the product depends on"
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 84
+line = 85
 character = 8
 
 [diagnostics.location.range.end]
-line = 84
+line = 85
 character = 51
+
+[[diagnostics]]
+code = "GBX0323"
+severity = "info"
+message = "`static-authn-plugin` (a plugin of `authn-resolver`) is at preview: usable, but not declared stable"
+help = "nothing to do for now; this says what the product depends on"
+
+[diagnostics.location]
+uri = "file://<repo>/products/configurable-gears/product.gdl"
+
+[diagnostics.location.range.start]
+line = 109
+character = 8
+
+[diagnostics.location.range.end]
+line = 110
+character = 87
 
 [[diagnostics]]
 code = "GBX0323"
@@ -2142,11 +2222,11 @@ help = "nothing to do for now; this says what the product depends on"
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 101
+line = 102
 character = 8
 
 [diagnostics.location.range.end]
-line = 102
+line = 103
 character = 54
 
 [[diagnostics]]
@@ -2159,11 +2239,11 @@ help = "nothing to do for now; this says what the product depends on"
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 74
+line = 75
 character = 8
 
 [diagnostics.location.range.end]
-line = 75
+line = 76
 character = 51
 
 [[diagnostics]]
@@ -2176,97 +2256,29 @@ help = "nothing to do for now; this says what the product depends on"
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 74
+line = 75
 character = 8
 
 [diagnostics.location.range.end]
-line = 75
+line = 76
 character = 51
 
 [[diagnostics]]
 code = "GBX0323"
 severity = "info"
-message = "`types-registry` (co-located by `authn-resolver`, co-located by `authz-resolver`, co-located by `event-broker`, co-located by `static-authz-plugin`, co-located by `static-tr-plugin`, co-located by `tenant-resolver`) is at preview: usable, but not declared stable"
+message = "`types-registry` is at preview: usable, but not declared stable"
 help = "nothing to do for now; this says what the product depends on"
 
 [diagnostics.location]
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 79
+line = 80
 character = 8
 
 [diagnostics.location.range.end]
-line = 79
+line = 80
 character = 57
-
-[[diagnostics]]
-code = "GBX0401"
-severity = "info"
-message = "`event-broker` and `cluster` could be separated if the `cluster/ClusterCacheApi@v1` edge were declared"
-help = """`event-broker` keeps `cluster` in its application with a `deps` entry, which is how a gear guarantees a type-keyed hub lookup will find it -- and that lookup leaves no trace the resolver can read. Add `#[toolkit::consumes(contract = cluster_sdk::ClusterCacheApi, from = "cluster")]` beside `event-broker`'s `#[toolkit::gear]` attribute and drop `cluster` from its `deps`, and the pair becomes severable"""
-
-[diagnostics.location]
-uri = "file://<repo>/products/configurable-gears/product.gdl"
-
-[diagnostics.location.range.start]
-line = 0
-character = 0
-
-[diagnostics.location.range.end]
-line = 0
-character = 0
-
-[[diagnostics]]
-code = "GBX0401"
-severity = "info"
-message = "`event-broker` and `cluster` could be separated if the `cluster/ClusterProfileApi@v1` edge were declared"
-help = """`event-broker` keeps `cluster` in its application with a `deps` entry, which is how a gear guarantees a type-keyed hub lookup will find it -- and that lookup leaves no trace the resolver can read. Add `#[toolkit::consumes(contract = cluster_sdk::ClusterProfileApi, from = "cluster")]` beside `event-broker`'s `#[toolkit::gear]` attribute and drop `cluster` from its `deps`, and the pair becomes severable"""
-
-[diagnostics.location]
-uri = "file://<repo>/products/configurable-gears/product.gdl"
-
-[diagnostics.location.range.start]
-line = 0
-character = 0
-
-[diagnostics.location.range.end]
-line = 0
-character = 0
-
-[[diagnostics]]
-code = "GBX0401"
-severity = "info"
-message = "`event-broker` and `cluster` could be separated if the `cluster/DistributedLockApi@v1` edge were declared"
-help = """`event-broker` keeps `cluster` in its application with a `deps` entry, which is how a gear guarantees a type-keyed hub lookup will find it -- and that lookup leaves no trace the resolver can read. Add `#[toolkit::consumes(contract = cluster_sdk::DistributedLockApi, from = "cluster")]` beside `event-broker`'s `#[toolkit::gear]` attribute and drop `cluster` from its `deps`, and the pair becomes severable"""
-
-[diagnostics.location]
-uri = "file://<repo>/products/configurable-gears/product.gdl"
-
-[diagnostics.location.range.start]
-line = 0
-character = 0
-
-[diagnostics.location.range.end]
-line = 0
-character = 0
-
-[[diagnostics]]
-code = "GBX0401"
-severity = "info"
-message = "`event-broker` and `cluster` could be separated if the `cluster/LeaderElectionApi@v1` edge were declared"
-help = """`event-broker` keeps `cluster` in its application with a `deps` entry, which is how a gear guarantees a type-keyed hub lookup will find it -- and that lookup leaves no trace the resolver can read. Add `#[toolkit::consumes(contract = cluster_sdk::LeaderElectionApi, from = "cluster")]` beside `event-broker`'s `#[toolkit::gear]` attribute and drop `cluster` from its `deps`, and the pair becomes severable"""
-
-[diagnostics.location]
-uri = "file://<repo>/products/configurable-gears/product.gdl"
-
-[diagnostics.location.range.start]
-line = 0
-character = 0
-
-[diagnostics.location.range.end]
-line = 0
-character = 0
 
 [[diagnostics]]
 code = "GBX0501"
@@ -2278,11 +2290,11 @@ help = 'nothing named a provider, so one was ranked: candidates were postgres, r
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 132
+line = 151
 character = 8
 
 [diagnostics.location.range.end]
-line = 142
+line = 161
 character = 9
 
 [[diagnostics]]
@@ -2296,9 +2308,9 @@ evidence = "gears/system/cluster/cluster/src/defaults/leader.rs (CasBasedLeaderE
 uri = "file://<repo>/products/configurable-gears/product.gdl"
 
 [diagnostics.location.range.start]
-line = 132
+line = 151
 character = 8
 
 [diagnostics.location.range.end]
-line = 142
+line = 161
 character = 9

@@ -7,7 +7,8 @@ use gearbox_gdl::GdlEngine;
 use gearbox_gdl::engine::FileIdentity;
 use gearbox_ir::{
     Catalogue, ContractDescriptor, ContractId, DesignGear, Diagnostic, DiagnosticCode, Diagnostics,
-    GearDescriptor, GearId, LoadStage, Location, PendingGear, RelPath,
+    GearDescriptor, GearId, LoadStage, Location, PendingGear, ProviderDescriptor, RelPath,
+    RelatedLocation,
 };
 
 use crate::source::SourceRoot;
@@ -172,6 +173,9 @@ pub fn load_catalogue_staged(
     // way for GBX0215.
     let mut client_uses: BTreeMap<gearbox_ir::GearId, std::collections::BTreeSet<String>> =
         BTreeMap::new();
+    // Rust providers no `provide(...)` declares, with the description's uri,
+    // projected once every contract is known (GBX0216).
+    let mut undescribed: Vec<UndescribedProvide> = Vec::new();
     let mut diagnostics = Diagnostics::new();
     // One cache per load: a crate named by several gears is parsed once.
     let mut scans = crate::scans::CrateScans::new();
@@ -334,6 +338,13 @@ pub fn load_catalogue_staged(
                 ));
             } else {
                 catalogue.gears.insert(id.clone(), merged.gear);
+                undescribed.extend(merged.undescribed_provides.into_iter().map(|provide| {
+                    UndescribedProvide {
+                        gear: id.clone(),
+                        uri: identity.uri.clone(),
+                        provide,
+                    }
+                }));
             }
             contracts.absorb(merged.provided, merged.consumed, &id);
 
@@ -348,6 +359,11 @@ pub fn load_catalogue_staged(
     }
 
     catalogue.contracts = contracts.finish();
+    project_undescribed_providers(&mut catalogue, undescribed, &mut diagnostics);
+    // The publisher's registry is a contract, so it is named only once every
+    // contract is known; the publication becomes a requirement on it, which
+    // GBX0215 below and the resolver read like any other consumption.
+    resolve_publication_registries(&mut catalogue, roots, &mut scans, &mut diagnostics);
 
     // A gear that has code and a design description of the same id: someone
     // wrote the crate and left the design behind. Both stay listed -- the
@@ -598,6 +614,25 @@ fn design_gear(
     })
 }
 
+fn package_directory(
+    root: &SourceRoot,
+    identity: &FileIdentity,
+    package: &gearbox_gdl::records::CargoRecord,
+    diagnostics: &mut Diagnostics,
+) -> Option<PathBuf> {
+    crate::merge::crate_dir(root, &identity.gdl_path, &package.path, &package.crate_name)
+        .map_err(|error| {
+            diagnostics.push(crate::merge::bad_crate_path(
+                &identity.uri,
+                "package",
+                &package.path,
+                &error,
+                package.declared_at.as_ref(),
+            ));
+        })
+        .ok()
+}
+
 /// Project the Rust half for one description and merge it with the declared half.
 ///
 /// Returns `None` when the gear attribute cannot be located or parsed. Both are
@@ -618,21 +653,7 @@ fn project_and_merge(
     // at `cargo build` on a crate the reader did not write (GBX0209).
     crate::manifest_check::check(root, identity, decl, scans, diagnostics);
 
-    let crate_dir =
-        match crate::merge::crate_dir(root, &identity.gdl_path, &package.path, &package.crate_name)
-        {
-            Ok(dir) => dir,
-            Err(e) => {
-                diagnostics.push(crate::merge::bad_crate_path(
-                    &identity.uri,
-                    "package",
-                    &package.path,
-                    &e,
-                    package.declared_at.as_ref(),
-                ));
-                return None;
-            }
-        };
+    let crate_dir = package_directory(root, identity, package, diagnostics)?;
     let label = format!("{} ({})", package.crate_name, crate_dir.display());
 
     let files = match scans.get(&crate_dir) {
@@ -650,8 +671,21 @@ fn project_and_merge(
         }
     };
 
-    let site = match gearbox_project::locate_gear_attribute(&files, &label, package.attr.as_deref())
-    {
+    // The build the description states: the crate's defaults unless it opts
+    // out, plus the features `package = cargo(features = [...])` turns on. A
+    // product may turn on more, but the catalogue is read before any product,
+    // so the description's own build is the one its attribute is located in.
+    // An unreadable manifest is GBX0209's to report; it evaluates no gate.
+    let manifest = scans.manifest(&crate_dir).ok();
+    let features = manifest
+        .as_ref()
+        .map(|manifest| manifest.enabled_features(package.default_features, &package.features));
+    let site = match gearbox_project::locate_gear_attribute_in_build(
+        &files,
+        &label,
+        package.attr.as_deref(),
+        features.as_ref(),
+    ) {
         Ok(site) => site,
         Err(e) => {
             diagnostics.push(
@@ -670,14 +704,12 @@ fn project_and_merge(
     let projected = match gearbox_project::project_gear(&site) {
         Ok(p) => p,
         Err(e) => {
-            diagnostics.push(
-                Diagnostic::error(
-                    DiagnosticCode::GdlEval,
-                    format!("cannot read the gear attribute in `{label}`: {e}"),
-                    "the attribute does not parse; the crate would not compile either",
-                )
-                .at(Location::file(identity.uri.clone())),
-            );
+            diagnostics.push(rejected_gear(
+                &label,
+                gearbox_project::source_location(&site.path, e.span()),
+                &identity.uri,
+                &e.to_string(),
+            ));
             return None;
         }
     };
@@ -709,29 +741,15 @@ fn project_and_merge(
 
     for sdk_dir in sdk_dirs {
         match scans.get(&sdk_dir) {
-            Ok(sdk_files) => match gearbox_project::project_contracts(&sdk_files) {
-                Ok(contracts) => {
-                    for contract in contracts {
-                        contracts_by_trait.insert(contract.trait_ident.clone(), contract);
-                    }
+            Ok(sdk_files) => {
+                let projection = gearbox_project::project_contracts(&sdk_files);
+                for contract in projection.contracts {
+                    contracts_by_trait.insert(contract.trait_ident.clone(), contract);
                 }
-                // A `#[toolkit::contract]` whose arguments do not parse means
-                // the SDK crate does not compile. Reporting it is the whole
-                // point: silently omitting the trait would resurface as every
-                // `provide`/`consume` naming it being "a trait nobody wrote".
-                Err(e) => diagnostics.push(
-                    Diagnostic::error(
-                        DiagnosticCode::GdlEval,
-                        format!(
-                            "the sdk crate `{}` has a `#[toolkit::contract]` whose arguments \
-                             do not parse: {e}",
-                            sdk_dir.display()
-                        ),
-                        "fix the attribute; the macro would reject it at compile time too",
-                    )
-                    .at(Location::file(identity.uri.clone())),
-                ),
-            },
+                for rejected in &projection.rejected {
+                    diagnostics.push(rejected_contract(&sdk_dir, &identity.uri, rejected));
+                }
+            }
             Err(e) => diagnostics.push(
                 Diagnostic::error(
                     DiagnosticCode::GdlEval,
@@ -776,21 +794,25 @@ fn project_and_merge(
         }
     };
 
-    // The manifest is already in the scan cache: `manifest_check` read the same
-    // directory a few lines above, so this costs a map lookup. An unreadable
-    // manifest is reported there, not twice, and yields no features rather than
-    // no gear -- a crate whose `Cargo.toml` cannot be read fails the build,
-    // which is a louder answer than this.
-    let available_features = scans
-        .manifest(&crate_dir)
-        .map(|manifest| manifest.features.clone())
+    let available_features = manifest
+        .as_ref()
+        .map(|m| m.features.clone())
         .unwrap_or_default();
+
+    // Only the files the described build compiles: a module that build does not
+    // compile configures, implements, permits and resolves nothing.
+    // `cf-api-contracts` resolves `AuthNResolverApi` only in `grpc_gear`, behind
+    // `grpc-server`, and there for a gear of its own that consumes it.
+    let built = features
+        .as_ref()
+        .and_then(|features| gearbox_project::files_in_build(&files, features));
+    let build_files: &[gearbox_project::RustFile] = built.as_deref().unwrap_or(&files);
 
     // A crate may declare several gears -- mini-chat declares a host and two
     // plugins -- and each reads only the files it owns, or the host finds three
     // config structs and every plugin sees the others' impls.
-    let owned = gearbox_project::files_owned_by(&files, &site.relative);
-    let own_files: &[gearbox_project::RustFile] = owned.as_deref().unwrap_or(&files);
+    let owned = gearbox_project::files_owned_by(build_files, &site.relative);
+    let own_files: &[gearbox_project::RustFile] = owned.as_deref().unwrap_or(build_files);
 
     let gts_types = sdk_gts_types(&sdk_files, identity, diagnostics);
 
@@ -820,7 +842,13 @@ fn project_and_merge(
         tests,
     } = beside(root, identity, decl, diagnostics);
 
-    let client_uses = gearbox_project::project_client_uses(&files);
+    // What the crate's code resolves, in the build the description states.
+    let client_uses = gearbox_project::project_client_uses(build_files);
+    // What a product adding one feature would compile beside this gear.
+    let feature_gears = match (manifest, features.as_ref()) {
+        (Some(manifest), Some(base)) => feature_gears(&files, &manifest, package, base),
+        _ => BTreeMap::new(),
+    };
     crate::merge::merge(
         identity,
         decl,
@@ -854,8 +882,98 @@ fn project_and_merge(
     )
     .map(|mut merged| {
         merged.client_uses = client_uses;
+        merged.gear.feature_gears = feature_gears;
         merged
     })
+}
+
+/// The gears a build adding one Cargo feature to `base` compiles that `base`
+/// does not: feature name to gear names (GBX0327 reads it).
+///
+/// Only sites the described build certainly leaves out are candidates, so the
+/// located gear and any site behind an unknown gate are never listed. Each of
+/// the crate's features is added on its own, expanded through the crate's
+/// `[features]` implications exactly as `base` was.
+fn feature_gears(
+    files: &[gearbox_project::RustFile],
+    manifest: &gearbox_project::CrateManifest,
+    package: &gearbox_gdl::records::CargoRecord,
+    base: &std::collections::BTreeSet<String>,
+) -> BTreeMap<String, Vec<String>> {
+    let sites = gearbox_project::gear_attribute_sites(files);
+    let left_out: Vec<_> = sites.iter().filter(|s| s.absent_from(base)).collect();
+    let mut gears = BTreeMap::new();
+    if left_out.is_empty() {
+        return gears;
+    }
+    let candidates: std::collections::BTreeSet<&String> = manifest
+        .features
+        .iter()
+        .chain(manifest.implies.keys())
+        .filter(|f| f.as_str() != "default" && !base.contains(*f))
+        .collect();
+    for feature in candidates {
+        let mut requested = package.features.clone();
+        requested.push(feature.clone());
+        let build = manifest.enabled_features(package.default_features, &requested);
+        let mut names: Vec<String> = left_out
+            .iter()
+            .filter(|site| !site.absent_from(&build))
+            .filter_map(|site| gearbox_project::project_gear(site).ok())
+            .map(|gear| gear.name)
+            .collect();
+        names.sort();
+        names.dedup();
+        if !names.is_empty() {
+            gears.insert(feature.clone(), names);
+        }
+    }
+    gears
+}
+
+/// A gear attribute the toolkit model rejects (GBX0102).
+///
+/// The model's own verdict, at the token it blamed: the macro rejects the same
+/// declaration, so that token is where a reader has to go. The description is
+/// where Gearbox came from, so it is the related location.
+fn rejected_gear(label: &str, at: Location, uri: &str, error: &str) -> Diagnostic {
+    Diagnostic::error(
+        DiagnosticCode::GdlEval,
+        format!("cannot read the gear attribute in `{label}`: {error}"),
+        "the toolkit model rejects this declaration, and the macro would too, so the crate \
+         does not compile; fix the attribute",
+    )
+    .at(at)
+    .with_related(RelatedLocation::new(
+        Location::file(uri.to_owned()),
+        "the description that points at this gear",
+    ))
+}
+
+/// A `#[toolkit::contract]` the toolkit model rejects (GBX0102).
+///
+/// It means the SDK crate does not compile. Each is reported where it is
+/// written: silently omitting the trait would resurface as every
+/// `provide`/`consume` naming it being "a trait nobody wrote".
+fn rejected_contract(
+    sdk_dir: &std::path::Path,
+    uri: &str,
+    rejected: &gearbox_project::RejectedDeclaration,
+) -> Diagnostic {
+    Diagnostic::error(
+        DiagnosticCode::GdlEval,
+        format!(
+            "the sdk crate `{}` has a `#[toolkit::contract]` the toolkit model rejects: {}",
+            sdk_dir.display(),
+            rejected.error
+        ),
+        "fix the attribute or the trait name; the macro would reject it at compile time too",
+    )
+    .at(rejected.location())
+    .with_related(RelatedLocation::new(
+        Location::file(uri.to_owned()),
+        "the description that names this sdk",
+    ))
 }
 
 /// Forget a declared unit chart that is not on disk (GBX0126).
@@ -892,6 +1010,242 @@ fn drop_missing_unit_chart(
         .at(Location::file(identity.uri.clone())),
     );
     gear.unit_chart = None;
+}
+
+/// A `#[toolkit::provides]` entry no `provide(...)` record declares.
+struct UndescribedProvide {
+    gear: gearbox_ir::GearId,
+    /// The description's uri, where GBX0216 is reported.
+    uri: String,
+    provide: gearbox_project::ProjectedProvide,
+}
+
+/// Project each undescribed Rust provider against the contract the catalogue
+/// already holds, and report it (GBX0216).
+///
+/// The attribute is the fact -- the runtime registers the provider and binds
+/// consumers to it whatever the description says -- so dropping it would make
+/// the resolver report "nothing provides" for a product that starts. The
+/// contract has to be one some description locates (its SDK, its Rust path):
+/// matched on the trait identifier, and only when exactly one contract carries
+/// it. With none, no consumer edge in the catalogue can name it, so nothing is
+/// lost and nothing is reported; with several, the resolver must not pick.
+fn project_undescribed_providers(
+    catalogue: &mut Catalogue,
+    undescribed: Vec<UndescribedProvide>,
+    diagnostics: &mut Diagnostics,
+) {
+    for UndescribedProvide { gear, uri, provide } in undescribed {
+        let mut matching = catalogue
+            .contracts
+            .values()
+            .filter(|c| c.trait_ident() == provide.contract_ident);
+        let (Some(contract), None) = (matching.next(), matching.next()) else {
+            continue;
+        };
+        let (id, rust_path, sdk) = (
+            contract.id.clone(),
+            contract.rust_path.clone(),
+            contract.sdk.crate_name.clone(),
+        );
+        let Some(descriptor) = catalogue.gears.get_mut(&gear) else {
+            continue;
+        };
+        if descriptor.provides.iter().any(|p| p.contract == id) {
+            continue;
+        }
+        descriptor.provides.push(ProviderDescriptor {
+            contract: id.clone(),
+            provider_gear: gear.clone(),
+            // `provide(local = ...)` is the generator's input; nothing declares it.
+            local_factory: None,
+            transports: provide.transports.clone(),
+            policies: Vec::new(),
+        });
+        diagnostics.push(
+            Diagnostic::new(
+                DiagnosticCode::ValidateUndescribedProvide,
+                format!(
+                    "gear `{gear}` carries `#[toolkit::provides(contract = {})]`, and its \
+                     description declares no `provide(contract = \"{}\")`; `{id}` is provided \
+                     as the attribute says, over [{}], with no REST base path or local factory \
+                     described",
+                    provide.contract_ident,
+                    provide.contract_ident,
+                    provide
+                        .transports
+                        .iter()
+                        .map(|t| t.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ),
+            )
+            .with_help(format!(
+                "add `provide(contract = \"{}\", rust = \"{rust_path}\", sdk = cargo(crate_name = \
+                 \"{sdk}\", ...))` to the gear's `provides`",
+                provide.contract_ident
+            ))
+            .at(Location::file(uri))
+            .with_evidence(
+                "libs/toolkit-contract-macros (`#[toolkit::provides]` registers the provider \
+                 the wiring phase binds consumers to)",
+            ),
+        );
+    }
+}
+
+/// Name the contract each gear's `gts_publication(...)` wires into the
+/// `ClientHub`.
+///
+/// The expansion registers `<publisher>::Registry` (toolkit-macros
+/// `gts_publication.rs`), and the publisher module says what that is -- the
+/// default, `::types_registry_sdk::publication`, writes
+/// `pub type Registry = dyn crate::PlatformTypesRegistryApi;`. So the answer is
+/// read from that module's source rather than written down here: the publisher
+/// path's first segment is a library some catalogue contract is projected from,
+/// the rest is the module, and the contract is the one of that library whose
+/// trait the alias names. Anything that does not line up exactly -- a publisher
+/// in no described SDK, no `Registry` alias, a trait no contract carries --
+/// leaves `registry` unset, which claims nothing.
+///
+/// **A publication with something to publish is a consumption.** The runtime
+/// wires it as a consumer registration of the publishing gear on the
+/// publisher's `PROVIDER` (`host_runtime.rs` `wire_registry_clients`): its
+/// settings are read from that gear's own `consumer_wiring`, the client goes
+/// into that gear's own hub view, and admission blocks startup until the
+/// registry answers. So it is projected as a [`Requirement`] of the publishing
+/// gear -- plugins included -- on the registry contract, from the contract's
+/// owner (the default publisher's `PROVIDER` is `"types-registry"`, the owner of
+/// `PlatformTypesRegistryApi`), critical. The resolver then binds it, reports a
+/// product without the registry (GBX0404), and the generator writes its wiring.
+/// A gear that already consumes the contract keeps its own declaration. An
+/// empty publication (`gts_publication()`, nothing to publish) wires nothing
+/// and requires nothing. A non-empty one whose registry cannot be named is
+/// reported (GBX0608): its edge exists at run time and the resolver cannot see
+/// it.
+fn resolve_publication_registries(
+    catalogue: &mut Catalogue,
+    roots: &[SourceRoot],
+    scans: &mut crate::scans::CrateScans,
+    diagnostics: &mut Diagnostics,
+) {
+    let publishers: std::collections::BTreeSet<String> = catalogue
+        .gears
+        .values()
+        .filter_map(|g| g.gts_publication.as_ref().map(|p| p.publisher.clone()))
+        .collect();
+    let registries: BTreeMap<String, ContractId> = publishers
+        .into_iter()
+        .filter_map(|publisher| {
+            let registry = publisher_registry(&publisher, catalogue, roots, scans)?;
+            Some((publisher, registry))
+        })
+        .collect();
+    let owners: BTreeMap<ContractId, GearId> = registries
+        .values()
+        .filter_map(|id| Some((id.clone(), catalogue.contracts.get(id)?.owner.clone())))
+        .collect();
+    for gear in catalogue.gears.values_mut() {
+        let Some(publication) = gear.gts_publication.as_mut() else {
+            continue;
+        };
+        publication.registry = registries.get(&publication.publisher).cloned();
+        if publication.crates.is_empty() && publication.entities.is_none() {
+            continue;
+        }
+        let Some(registry) = publication.registry.clone() else {
+            let publisher = publication.publisher.clone();
+            diagnostics.push(unplaced_publication(roots, gear, &publisher));
+            continue;
+        };
+        // Its own declaration stands; a registry publishing its own documents
+        // reaches itself in-process.
+        if gear
+            .consumes
+            .iter()
+            .any(|r| r.contract() == Some(&registry))
+            || gear.provides.iter().any(|p| p.contract == registry)
+        {
+            continue;
+        }
+        let (Some(from), Ok(id)) = (
+            owners.get(&registry).cloned(),
+            gearbox_ir::RequirementId::new(format!("{}#contract.gts-publication[0]", gear.id)),
+        ) else {
+            continue;
+        };
+        gear.consumes.push(gearbox_ir::Requirement {
+            id,
+            requester: gear.id.clone(),
+            kind: gearbox_ir::RequirementKind::Contract {
+                contract: registry,
+                from,
+                resolving_client: None,
+            },
+            capabilities: std::collections::BTreeSet::new(),
+            // Admission blocks startup until the registry answers.
+            critical: true,
+        });
+    }
+}
+
+/// GBX0608 for a publication whose registry contract cannot be named.
+fn unplaced_publication(
+    roots: &[SourceRoot],
+    gear: &GearDescriptor,
+    publisher: &str,
+) -> Diagnostic {
+    let mut diagnostic = Diagnostic::new(
+        DiagnosticCode::GapUnmodelledGearArgument,
+        format!(
+            "`{}` publishes GTS documents through `{publisher}`, whose registry contract no \
+             described SDK locates: the runtime wires that consumption before `init`, and the \
+             resolver cannot place or bind it",
+            gear.id
+        ),
+    )
+    .with_help(
+        "open the source root whose description locates the publisher's SDK (the default \
+         publisher is `types_registry_sdk`), so its `Registry` contract is known",
+    )
+    .with_evidence(
+        "libs/toolkit/src/runtime/host_runtime.rs (wire_registry_clients: a non-empty \
+         manifest is a consumer registration of the gear on the publisher's PROVIDER)",
+    );
+    if let Some(uri) = description_uri(roots, gear) {
+        diagnostic = diagnostic.at(Location::file(uri));
+    }
+    diagnostic
+}
+
+/// The contract `<publisher>::Registry` names, for one publisher path.
+fn publisher_registry(
+    publisher: &str,
+    catalogue: &Catalogue,
+    roots: &[SourceRoot],
+    scans: &mut crate::scans::CrateScans,
+) -> Option<ContractId> {
+    let mut segments = publisher.trim_start_matches("::").split("::");
+    let lib = segments.next()?;
+    let module: Vec<&str> = segments.collect();
+    let of_lib = |c: &&ContractDescriptor| c.sdk.lib_ident == lib;
+
+    // The library's directory, from any contract projected out of it.
+    let sdk = &catalogue.contracts.values().find(of_lib)?.sdk;
+    let dir = roots
+        .iter()
+        .map(|root| root.root.join(sdk.path.as_str()))
+        .find(|dir| dir.is_dir())?;
+    let files = scans.get(&dir).ok()?;
+    let trait_ident = gearbox_project::project_publisher_registry(&files, &module)?;
+
+    let mut matching = catalogue
+        .contracts
+        .values()
+        .filter(of_lib)
+        .filter(|c| c.trait_ident() == trait_ident);
+    let contract = matching.next()?;
+    matching.next().is_none().then(|| contract.id.clone())
 }
 
 /// Report every contract whose owner names nothing the catalogue holds.

@@ -200,10 +200,7 @@ runtime_caps = [
     "rest_host",
     "stateful",
 ]
-colocated_deps = [
-    "authn-resolver",
-    "grpc-hub",
-]
+colocated_deps = ["grpc-hub"]
 
 [gears.api-gateway.package]
 crate_name = "cf-gears-api-gateway"
@@ -220,8 +217,7 @@ id = "authn-resolver"
 source = "gears-rust"
 gdl_path = "gears/system/authn-resolver/authn-resolver/gear.gdl"
 crate_dir = "gears/system/authn-resolver/authn-resolver"
-runtime_caps = ["system"]
-colocated_deps = ["types-registry"]
+runtime_caps = ["rest"]
 
 [gears.authn-resolver.package]
 crate_name = "cf-gears-authn-resolver"
@@ -232,10 +228,6 @@ link = ["authn_resolver"]
 
 [[gears.authn-resolver.selected_by]]
 reason = "selected"
-
-[[gears.authn-resolver.selected_by]]
-reason = "colocated_by"
-gear = "api-gateway"
 
 [gears.cluster]
 id = "cluster"
@@ -288,6 +280,7 @@ gdl_path = "gears/system/service-discovery/gear.gdl"
 crate_dir = "gears/system/service-discovery"
 runtime_caps = [
     "rest",
+    "stateful",
     "system",
     "grpc",
 ]
@@ -307,7 +300,6 @@ id = "static-authn-plugin"
 source = "gears-rust"
 gdl_path = "gears/system/authn-resolver/plugins/static-authn-plugin/gear.gdl"
 crate_dir = "gears/system/authn-resolver/plugins/static-authn-plugin"
-colocated_deps = ["types-registry"]
 
 [gears.static-authn-plugin.package]
 crate_name = "cf-gears-static-authn-plugin"
@@ -344,12 +336,7 @@ default_features = true
 link = ["types_registry"]
 
 [[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "authn-resolver"
-
-[[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "static-authn-plugin"
+reason = "selected"
 
 [[applications]]
 name = "payments-demo"
@@ -358,13 +345,13 @@ anchor = "api-gateway"
 gears = [
     "api-contracts",
     "api-contracts-consumer",
-    "types-registry",
-    "authn-resolver",
     "grpc-hub",
     "api-gateway",
+    "authn-resolver",
     "cluster",
     "service-discovery",
     "static-authn-plugin",
+    "types-registry",
 ]
 replicas = 1
 entrypoint = "run_server"
@@ -408,6 +395,51 @@ consumer = "api-contracts-consumer"
 consumer_application = "payments-demo"
 contract = "api-contracts/PaymentApi@v2"
 provider = "api-contracts"
+provider_application = "payments-demo"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "api-gateway"
+consumer_application = "payments-demo"
+contract = "authn-resolver/AuthNResolverApi@v1"
+provider = "authn-resolver"
+provider_application = "payments-demo"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "authn-resolver"
+consumer_application = "payments-demo"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
+provider_application = "payments-demo"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "static-authn-plugin"
+consumer_application = "payments-demo"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
 provider_application = "payments-demo"
 mode = "local"
 transport = "local"
@@ -463,6 +495,24 @@ kind = "derived-from"
 because = "the binding is local because the consumer is in `payments-demo` and the provider in `payments-demo`"
 
 [[provenance]]
+from = "binding:api-gateway|authn-resolver/AuthNResolverApi@v1"
+to = "application:payments-demo"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `payments-demo` and the provider in `payments-demo`"
+
+[[provenance]]
+from = "binding:authn-resolver|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:payments-demo"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `payments-demo` and the provider in `payments-demo`"
+
+[[provenance]]
+from = "binding:static-authn-plugin|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:payments-demo"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `payments-demo` and the provider in `payments-demo`"
+
+[[provenance]]
 from = "cluster-provider:event-broker|cache"
 to = "profile:dev"
 kind = "declared"
@@ -511,12 +561,6 @@ kind = "declared"
 because = "`authn-resolver` is named in the product description"
 
 [[provenance]]
-from = "gear:authn-resolver"
-to = "gear:api-gateway"
-kind = "colocated-by"
-because = "`api-gateway` names `authn-resolver` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
 from = "gear:cluster"
 to = "product:payments-demo"
 kind = "declared"
@@ -542,15 +586,9 @@ because = "`static-authn-plugin` is selected as a plugin of `authn-resolver` for
 
 [[provenance]]
 from = "gear:types-registry"
-to = "gear:authn-resolver"
-kind = "colocated-by"
-because = "`authn-resolver` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
-from = "gear:types-registry"
-to = "gear:static-authn-plugin"
-kind = "colocated-by"
-because = "`static-authn-plugin` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
+to = "product:payments-demo"
+kind = "declared"
+because = "`types-registry` is named in the product description"
 
 [permissions]
 "directory.read" = ["*"]
@@ -575,7 +613,7 @@ character = 0
 [[diagnostics]]
 code = "GBX0307"
 severity = "warning"
-message = "2 severable edge(s) stay local because the profile is single-application, and the embedded profile is one application by definition"
+message = "5 severable edge(s) stay local because the profile is single-application, and the embedded profile is one application by definition"
 help = "resolved as a single application anyway, so the product is still buildable; resolve for a `self_hosted` or `kubernetes` profile to get the topology this asks for"
 
 [diagnostics.location]
@@ -660,18 +698,18 @@ character = 54
 [[diagnostics]]
 code = "GBX0323"
 severity = "info"
-message = "`authn-resolver` (co-located by `api-gateway`) is at preview: usable, but not declared stable"
+message = "`authn-resolver` is at preview: usable, but not declared stable"
 help = "nothing to do for now; this says what the product depends on"
 
 [diagnostics.location]
 uri = "file://<repo>/products/payments-demo/product.gdl"
 
 [diagnostics.location.range.start]
-line = 79
+line = 84
 character = 8
 
 [diagnostics.location.range.end]
-line = 104
+line = 109
 character = 9
 
 [[diagnostics]]
@@ -684,11 +722,11 @@ help = "nothing to do for now; this says what the product depends on"
 uri = "file://<repo>/products/payments-demo/product.gdl"
 
 [diagnostics.location.range.start]
-line = 67
+line = 72
 character = 8
 
 [diagnostics.location.range.end]
-line = 67
+line = 72
 character = 50
 
 [[diagnostics]]
@@ -735,29 +773,29 @@ help = "nothing to do for now; this says what the product depends on"
 uri = "file://<repo>/products/payments-demo/product.gdl"
 
 [diagnostics.location.range.start]
-line = 79
+line = 84
 character = 8
 
 [diagnostics.location.range.end]
-line = 104
+line = 109
 character = 9
 
 [[diagnostics]]
 code = "GBX0323"
 severity = "info"
-message = "`types-registry` (co-located by `authn-resolver`, co-located by `static-authn-plugin`) is at preview: usable, but not declared stable"
+message = "`types-registry` is at preview: usable, but not declared stable"
 help = "nothing to do for now; this says what the product depends on"
 
 [diagnostics.location]
 uri = "file://<repo>/products/payments-demo/product.gdl"
 
 [diagnostics.location.range.start]
-line = 0
-character = 0
+line = 63
+character = 8
 
 [diagnostics.location.range.end]
-line = 0
-character = 0
+line = 63
+character = 57
 
 [[diagnostics]]
 code = "GBX0410"
@@ -787,9 +825,9 @@ evidence = "gears/system/cluster/cluster/src/defaults/leader.rs (CasBasedLeaderE
 uri = "file://<repo>/products/payments-demo/product.gdl"
 
 [diagnostics.location.range.start]
-line = 127
+line = 132
 character = 8
 
 [diagnostics.location.range.end]
-line = 131
+line = 136
 character = 9

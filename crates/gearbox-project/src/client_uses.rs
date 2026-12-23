@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use syn::visit::Visit;
 
-use crate::scan::{RustFile, is_test_only, test_only_files};
+use crate::scan::{RustFile, is_test_fn, is_test_only, test_only_files};
 
 /// Methods that resolve a client from the hub by its trait object type.
 const RESOLVERS: [&str; 3] = ["get", "try_get", "get_scoped"];
@@ -34,14 +34,6 @@ pub fn project_client_uses(files: &[RustFile]) -> BTreeSet<String> {
 #[derive(Default)]
 struct Uses {
     traits: BTreeSet<String>,
-}
-
-/// `#[test]`, `#[tokio::test]` and the like: a test function, whatever runs it.
-fn is_test_fn(attrs: &[syn::Attribute]) -> bool {
-    is_test_only(attrs)
-        || attrs
-            .iter()
-            .any(|a| a.path().segments.last().is_some_and(|s| s.ident == "test"))
 }
 
 impl<'ast> Visit<'ast> for Uses {

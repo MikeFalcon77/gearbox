@@ -1240,6 +1240,39 @@ fn a_kubernetes_worker_wires_the_provider_gear_not_the_contract() {
     );
 }
 
+/// A plugin's `gts_publication(...)` is its own consumption of the registry
+/// (gears-rust `host_runtime.rs` `wire_registry_clients`): the runtime reads
+/// `gears.oidc-authn-plugin.config.consumer_wiring.types-registry`, and the
+/// proxy goes into that plugin's own hub view, so authn-resolver's wiring
+/// beside it does not serve it. In `prod` the `audit` worker links the plugin
+/// and the registry runs in the gateway, so without this entry the worker's
+/// admission waits on a registry it cannot find.
+#[test]
+fn a_publishing_plugin_in_a_worker_is_wired_to_the_registry_itself() {
+    let Some((lock, files)) = generated("prod") else {
+        return;
+    };
+    let binding = lock
+        .bindings
+        .iter()
+        .find(|b| {
+            b.consumer.as_str() == "oidc-authn-plugin" && b.consumer_application.as_str() == "audit"
+        })
+        .unwrap_or_else(|| panic!("the plugin's publication is bound: {:#?}", lock.bindings));
+    assert!(binding.is_remote(), "{binding:#?}");
+    assert_eq!(binding.provider.as_str(), "types-registry");
+
+    let audit: serde_json::Value =
+        serde_saphyr::from_str(text(&files.files, "config/audit.yaml")).unwrap();
+    let wiring =
+        &audit["gears"]["oidc-authn-plugin"]["config"]["consumer_wiring"]["types-registry"];
+    assert!(
+        wiring["endpoint"].as_str().is_some_and(|e| !e.is_empty()),
+        "{}",
+        audit["gears"]["oidc-authn-plugin"]
+    );
+}
+
 fn assert_subchart_deployment(files: &FileSet, product: &str, sub: &str) {
     let deploy = text(
         files,
@@ -3374,17 +3407,35 @@ fn a_cluster_unit_ships_its_chart_beside_a_generated_one() {
     }
     intent.bindings.clear();
     intent.cluster_scopes.clear();
-    intent.application_pins = vec![gearbox_ir::ApplicationPin {
-        name: gearbox_ir::ApplicationId::new("cluster").unwrap(),
-        anchor: gearbox_ir::GearId::new("cluster").unwrap(),
-        include: [gearbox_ir::GearId::new("grpc-hub").unwrap()]
+    // The product's own host pin, kept: the gateway serves tenant-authenticated
+    // REST, so its authenticator (and the registry both publish to) stay in
+    // its process (GBX0417) rather than being cut out as workers.
+    let host = gearbox_ir::ApplicationPin {
+        name: gearbox_ir::ApplicationId::new("api-gateway").unwrap(),
+        anchor: gearbox_ir::GearId::new("api-gateway").unwrap(),
+        include: ["authn-resolver", "types-registry"]
             .into_iter()
+            .map(|g| gearbox_ir::GearId::new(g).unwrap())
             .collect(),
         role: None,
         replicas: 1,
         profiles: std::collections::BTreeSet::new(),
         declared_at: None,
-    }];
+    };
+    intent.application_pins = vec![
+        host,
+        gearbox_ir::ApplicationPin {
+            name: gearbox_ir::ApplicationId::new("cluster").unwrap(),
+            anchor: gearbox_ir::GearId::new("cluster").unwrap(),
+            include: [gearbox_ir::GearId::new("grpc-hub").unwrap()]
+                .into_iter()
+                .collect(),
+            role: None,
+            replicas: 1,
+            profiles: std::collections::BTreeSet::new(),
+            declared_at: None,
+        },
+    ];
     let prod = ProfileId::new("prod").unwrap();
     if let Some(gearbox_ir::DeploymentProfileDecl::Kubernetes { development, .. }) =
         intent.profiles.get_mut(&prod)

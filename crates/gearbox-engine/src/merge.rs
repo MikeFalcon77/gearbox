@@ -55,6 +55,11 @@ pub struct MergedGear {
     /// (`get::<dyn Trait>()`), checked against its declarations once every
     /// contract is known (GBX0215).
     pub client_uses: std::collections::BTreeSet<String>,
+    /// The `#[toolkit::provides]` entries no `provide(...)` record declares.
+    ///
+    /// The description may name no SDK at all, so the contract is found once
+    /// every description has been read (GBX0216).
+    pub undescribed_provides: Vec<gearbox_project::ProjectedProvide>,
 }
 
 /// An error attributable to the description, naming the file and no position.
@@ -149,9 +154,15 @@ pub fn merge(
     // it falls back to the kebab-case of the struct identifier, and a mismatch
     // makes the consumer_wiring key unreachable. Gears that consume nothing are
     // unaffected -- three of the eight slice gears differ here harmlessly.
-    if !decl.consumes.is_empty() {
-        let derived = &projected.consumer_wiring_key;
-        if *derived != projected.name {
+    // The key is the toolkit model's `owner_gear`, per consumed contract.
+    if !decl.consumes.is_empty()
+        && let Some(derived) = projected
+            .consumes
+            .iter()
+            .map(|c| &c.owner_gear)
+            .find(|owner| **owner != projected.name)
+    {
+        {
             diagnostics.push(
                 Diagnostic::error(
                     DiagnosticCode::ValidateConsumerWiringMismatch,
@@ -168,7 +179,10 @@ pub fn merge(
                     ),
                 )
                 .at(Location::file(uri.to_owned()))
-                .with_evidence("libs/toolkit-contract-macros/src/consumes.rs:183"),
+                .with_evidence(
+                    "libs/toolkit-macro-model/src/contract/consumes.rs \
+                     (toolkit_macro_model::contract::consumes::owner_gear)",
+                ),
             );
         }
     }
@@ -264,6 +278,22 @@ pub fn merge(
             provided_contracts.push(contract);
         }
     }
+    // The reverse direction: a Rust provider the description does not
+    // declare. Kept for the catalogue, which can locate the contract once
+    // every description is read.
+    let undescribed_provides: Vec<gearbox_project::ProjectedProvide> = projected
+        .provides
+        .iter()
+        .filter(|offered| {
+            !decl.provides.iter().any(|record| {
+                record.contract == offered.contract_ident
+                    || contracts_by_trait
+                        .get(&record.contract)
+                        .is_some_and(|c| c.trait_ident == offered.contract_ident)
+            })
+        })
+        .cloned()
+        .collect();
 
     let mut consumes = Vec::new();
     for (ordinal, record) in decl.consumes.iter().enumerate() {
@@ -459,6 +489,18 @@ pub fn merge(
             stop_timeout: l.stop_timeout.clone(),
             await_ready: l.await_ready,
         }),
+        // Projected. The registry contract is the publisher module's statement,
+        // read once every contract is known (`catalogue::resolve_publication_registries`).
+        gts_publication: projected.gts_publication.as_ref().map(|p| {
+            gearbox_ir::GtsPublicationDecl {
+                crates: p.crates.clone(),
+                entities: p.entities.clone(),
+                publisher: p.publisher.clone(),
+                registry: None,
+            }
+        }),
+        // Read from the crate's gates by the catalogue, which holds its manifest.
+        feature_gears: BTreeMap::new(),
         provides,
         consumes,
         requires,
@@ -509,6 +551,7 @@ pub fn merge(
         consumed: consumed_contracts,
         implemented_traits: plugin.implemented.clone(),
         client_uses: std::collections::BTreeSet::new(),
+        undescribed_provides,
     })
 }
 
@@ -1036,16 +1079,17 @@ fn report_front_doors(
 /// Say what the gear's attribute declares and this tool threw away.
 ///
 /// **`ProjectedGear::unmodelled` promised this and showed it to nobody.** Its
-/// doc says unknown arguments are recorded "so a future macro argument surfaces
+/// doc said unknown arguments were recorded "so a future macro argument surfaces
 /// as a known gap instead of a silent omission", and it had one writer, no
 /// reader outside its own unit test, and no diagnostic code. The projection
 /// dropped the field on the floor at exactly the point a report belongs.
 ///
-/// Non-empty only in a skew window, which is the ordinary way a fact arrives:
-/// `#[toolkit::gear]` refuses an argument it does not know, so the platform
-/// lands one first and this parser catches up afterwards. `one_per_installation`
-/// came that way, and ADR `cpt-gearbox-adr-one-per-installation` cites this
-/// field by name while describing it.
+/// Now that the toolkit model parses the attribute, an argument it does not
+/// know never reaches here -- the model rejects it at the argument. What does
+/// is drift between the model and the catalogue: an argument the model reads
+/// and `ProjectedGear` has no field for. `one_per_installation` arrived as such
+/// a gap, and ADR `cpt-gearbox-adr-one-per-installation` cites this field by
+/// name while describing it.
 fn report_unmodelled_arguments(
     uri: &str,
     id: &GearId,
@@ -1076,8 +1120,8 @@ fn report_unmodelled_arguments(
         )
         .at(Location::file(uri.to_owned()))
         .with_evidence(
-            "libs/toolkit-macros/src/lib.rs:429 (`unknown attribute parameter` -- the \
-             macro refuses what it does not know, so a name reaching here is one it took)",
+            "libs/toolkit-macro-model (`toolkit_macro_model::gear::GearDecl` -- the model \
+             the macro parses with reads this argument; the catalogue has no field for it)",
         )
         .with_help(
             "the platform knows something about this gear that the catalogue does not, so \

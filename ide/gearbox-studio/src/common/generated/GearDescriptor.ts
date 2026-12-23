@@ -10,6 +10,7 @@ import type { GearDocs } from "./GearDocs";
 import type { GearId } from "./GearId";
 import type { GearUi } from "./GearUi";
 import type { GitOrigin } from "./GitOrigin";
+import type { GtsPublicationDecl } from "./GtsPublicationDecl";
 import type { GtsTypeDecl } from "./GtsTypeDecl";
 import type { Implementation } from "./Implementation";
 import type { LifecycleDecl } from "./LifecycleDecl";
@@ -87,11 +88,28 @@ tests?: Array<Located>, runtime_caps?: Array<RuntimeCap>,
  */
 colocated_deps?: Array<GearId>, lifecycle?: LifecycleDecl | null, 
 /**
+ * What `gts_publication(...)` publishes for this gear, if anything.
+ */
+gts_publication?: GtsPublicationDecl | null, 
+/**
+ * The other gears this gear's crate compiles when a product adds one
+ * Cargo feature to the description's build: feature name to the
+ * `#[toolkit::gear(name)]`s it brings in, sorted.
+ *
+ * Projected from the crate's `#[cfg(...)]` gates and its `[features]`
+ * implications; empty for a crate whose gears do not depend on features.
+ * gears-rust `cf-api-contracts`: `{"grpc-server": ["api-contracts-grpc"]}`.
+ * A product selecting such a feature links a gear it must also plan
+ * (GBX0327).
+ */
+feature_gears?: { [key in string]: Array<string> }, 
+/**
  * Contracts this gear provides.
  */
 provides?: Array<ProviderDescriptor>, 
 /**
- * Declared contract edges. Severable, unlike `colocated_deps`.
+ * Declared contract edges. Severable, unlike `colocated_deps`. Also
+ * the consumption a non-empty `gts_publication` makes of its registry.
  */
 consumes?: Array<Requirement>, 
 /**

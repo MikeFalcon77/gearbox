@@ -16,6 +16,9 @@ export type ProviderDescriptor = { contract: ContractId, provider_gear: GearId,
  */
 local_factory?: string | null, 
 /**
- * The transports this provider offers. Always contains at least `Local`.
+ * The transports this provider offers, as its `#[toolkit::provides]`
+ * states them (the toolkit model's reading). `Local` when the attribute
+ * lists none, and absent from an explicit list that leaves it out: a
+ * gRPC-only provider has no in-process form.
  */
 transports: Array<Transport>, policies?: Array<string>, };

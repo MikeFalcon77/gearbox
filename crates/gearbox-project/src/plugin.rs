@@ -135,7 +135,7 @@ pub fn implemented_traits(files: &[RustFile]) -> BTreeSet<String> {
             if crate::scan::is_test_only(&imp.attrs) {
                 return None;
             }
-            let (_, path, _) = imp.trait_.as_ref()?;
+            let (path, _) = imp.trait_.as_ref()?;
             Some(last_segment(path))
         })
         .collect()
@@ -215,7 +215,7 @@ fn vendor_from_default_impl(files: &[RustFile]) -> VendorDefault {
         let implements_default = imp
             .trait_
             .as_ref()
-            .is_some_and(|(_, path, _)| last_segment(path) == "Default");
+            .is_some_and(|(path, _)| last_segment(path) == "Default");
         let on_a_config = matches!(&*imp.self_ty, syn::Type::Path(p)
             if last_segment(&p.path).ends_with("Config"));
         if !implements_default || !on_a_config {
@@ -382,7 +382,7 @@ pub fn project_field_str_default(files: &[RustFile], path: &str) -> Result<Optio
         let is_default = imp
             .trait_
             .as_ref()
-            .is_some_and(|(_, p, _)| last_segment(p) == "Default");
+            .is_some_and(|(p, _)| last_segment(p) == "Default");
         let on_owner =
             matches!(&*imp.self_ty, syn::Type::Path(p) if last_segment(&p.path) == owner);
         if !(is_default && on_owner) {

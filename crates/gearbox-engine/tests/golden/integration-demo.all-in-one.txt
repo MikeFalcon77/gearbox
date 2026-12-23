@@ -207,10 +207,7 @@ runtime_caps = [
     "rest_host",
     "stateful",
 ]
-colocated_deps = [
-    "authn-resolver",
-    "grpc-hub",
-]
+colocated_deps = ["grpc-hub"]
 
 [gears.api-gateway.package]
 crate_name = "cf-gears-api-gateway"
@@ -230,8 +227,7 @@ id = "authn-resolver"
 source = "gears-rust"
 gdl_path = "gears/system/authn-resolver/authn-resolver/gear.gdl"
 crate_dir = "gears/system/authn-resolver/authn-resolver"
-runtime_caps = ["system"]
-colocated_deps = ["types-registry"]
+runtime_caps = ["rest"]
 
 [gears.authn-resolver.package]
 crate_name = "cf-gears-authn-resolver"
@@ -243,24 +239,12 @@ link = ["authn_resolver"]
 [[gears.authn-resolver.selected_by]]
 reason = "selected"
 
-[[gears.authn-resolver.selected_by]]
-reason = "colocated_by"
-gear = "api-gateway"
-
-[[gears.authn-resolver.selected_by]]
-reason = "colocated_by"
-gear = "oidc-authn-plugin"
-
 [gears.authz-resolver]
 id = "authz-resolver"
 source = "gears-rust"
 gdl_path = "gears/system/authz-resolver/authz-resolver/gear.gdl"
 crate_dir = "gears/system/authz-resolver/authz-resolver"
-runtime_caps = [
-    "rest",
-    "system",
-]
-colocated_deps = ["types-registry"]
+runtime_caps = ["rest"]
 
 [gears.authz-resolver.package]
 crate_name = "cf-gears-authz-resolver"
@@ -324,10 +308,6 @@ id = "oidc-authn-plugin"
 source = "gears-rust"
 gdl_path = "gears/system/authn-resolver/plugins/oidc-authn-plugin/gear.gdl"
 crate_dir = "gears/system/authn-resolver/plugins/oidc-authn-plugin"
-colocated_deps = [
-    "authn-resolver",
-    "types-registry",
-]
 
 [gears.oidc-authn-plugin.package]
 crate_name = "cf-gears-oidc-authn-plugin"
@@ -366,6 +346,7 @@ gdl_path = "gears/system/service-discovery/gear.gdl"
 crate_dir = "gears/system/service-discovery"
 runtime_caps = [
     "rest",
+    "stateful",
     "system",
     "grpc",
 ]
@@ -385,7 +366,6 @@ id = "static-authz-plugin"
 source = "gears-rust"
 gdl_path = "gears/system/authz-resolver/plugins/static-authz-plugin/gear.gdl"
 crate_dir = "gears/system/authz-resolver/plugins/static-authz-plugin"
-colocated_deps = ["types-registry"]
 
 [gears.static-authz-plugin.package]
 crate_name = "cf-gears-static-authz-plugin"
@@ -421,22 +401,6 @@ link = ["types_registry"]
 [[gears.types-registry.selected_by]]
 reason = "selected"
 
-[[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "authn-resolver"
-
-[[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "authz-resolver"
-
-[[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "oidc-authn-plugin"
-
-[[gears.types-registry.selected_by]]
-reason = "colocated_by"
-gear = "static-authz-plugin"
-
 [[applications]]
 name = "integration-demo"
 kind = "host"
@@ -444,15 +408,15 @@ anchor = "api-gateway"
 gears = [
     "api-contracts",
     "api-contracts-consumer",
-    "types-registry",
-    "authn-resolver",
     "grpc-hub",
     "api-gateway",
+    "authn-resolver",
     "authz-resolver",
     "cluster",
     "oidc-authn-plugin",
     "service-discovery",
     "static-authz-plugin",
+    "types-registry",
 ]
 replicas = 1
 entrypoint = "run_server"
@@ -496,6 +460,81 @@ consumer = "api-contracts-consumer"
 consumer_application = "integration-demo"
 contract = "api-contracts/PaymentApi@v2"
 provider = "api-contracts"
+provider_application = "integration-demo"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "api-gateway"
+consumer_application = "integration-demo"
+contract = "authn-resolver/AuthNResolverApi@v1"
+provider = "authn-resolver"
+provider_application = "integration-demo"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "authn-resolver"
+consumer_application = "integration-demo"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
+provider_application = "integration-demo"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "authz-resolver"
+consumer_application = "integration-demo"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
+provider_application = "integration-demo"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "oidc-authn-plugin"
+consumer_application = "integration-demo"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
+provider_application = "integration-demo"
+mode = "local"
+transport = "local"
+mechanism = "colocated-local"
+critical = true
+gates_readiness = false
+
+[bindings.selected.selected]
+choice = "auto"
+
+[[bindings]]
+consumer = "static-authz-plugin"
+consumer_application = "integration-demo"
+contract = "types-registry/PlatformTypesRegistryApi@v1"
+provider = "types-registry"
 provider_application = "integration-demo"
 mode = "local"
 transport = "local"
@@ -551,6 +590,36 @@ kind = "derived-from"
 because = "the binding is local because the consumer is in `integration-demo` and the provider in `integration-demo`"
 
 [[provenance]]
+from = "binding:api-gateway|authn-resolver/AuthNResolverApi@v1"
+to = "application:integration-demo"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `integration-demo` and the provider in `integration-demo`"
+
+[[provenance]]
+from = "binding:authn-resolver|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:integration-demo"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `integration-demo` and the provider in `integration-demo`"
+
+[[provenance]]
+from = "binding:authz-resolver|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:integration-demo"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `integration-demo` and the provider in `integration-demo`"
+
+[[provenance]]
+from = "binding:oidc-authn-plugin|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:integration-demo"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `integration-demo` and the provider in `integration-demo`"
+
+[[provenance]]
+from = "binding:static-authz-plugin|types-registry/PlatformTypesRegistryApi@v1"
+to = "application:integration-demo"
+kind = "derived-from"
+because = "the binding is local because the consumer is in `integration-demo` and the provider in `integration-demo`"
+
+[[provenance]]
 from = "cluster-provider:event-broker|cache"
 to = "profile:all-in-one"
 kind = "declared"
@@ -597,18 +666,6 @@ from = "gear:authn-resolver"
 to = "product:integration-demo"
 kind = "declared"
 because = "`authn-resolver` is named in the product description"
-
-[[provenance]]
-from = "gear:authn-resolver"
-to = "gear:api-gateway"
-kind = "colocated-by"
-because = "`api-gateway` names `authn-resolver` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
-from = "gear:authn-resolver"
-to = "gear:oidc-authn-plugin"
-kind = "colocated-by"
-because = "`oidc-authn-plugin` names `authn-resolver` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
 
 [[provenance]]
 from = "gear:authz-resolver"
@@ -658,30 +715,6 @@ to = "product:integration-demo"
 kind = "declared"
 because = "`types-registry` is named in the product description"
 
-[[provenance]]
-from = "gear:types-registry"
-to = "gear:authn-resolver"
-kind = "colocated-by"
-because = "`authn-resolver` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
-from = "gear:types-registry"
-to = "gear:authz-resolver"
-kind = "colocated-by"
-because = "`authz-resolver` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
-from = "gear:types-registry"
-to = "gear:oidc-authn-plugin"
-kind = "colocated-by"
-because = "`oidc-authn-plugin` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
-[[provenance]]
-from = "gear:types-registry"
-to = "gear:static-authz-plugin"
-kind = "colocated-by"
-because = "`static-authz-plugin` names `types-registry` in its `deps`, so the two are linked into one binary and no profile can separate them. Removing that entry is the only thing that can."
-
 [permissions]
 "directory.read" = ["*"]
 
@@ -705,7 +738,7 @@ character = 0
 [[diagnostics]]
 code = "GBX0307"
 severity = "warning"
-message = "2 severable edge(s) stay local because the profile is single-application, and the embedded profile is one application by definition"
+message = "7 severable edge(s) stay local because the profile is single-application, and the embedded profile is one application by definition"
 help = "resolved as a single application anyway, so the product is still buildable; resolve for a `self_hosted` or `kubernetes` profile to get the topology this asks for"
 
 [diagnostics.location]
@@ -773,7 +806,7 @@ character = 86
 [[diagnostics]]
 code = "GBX0323"
 severity = "info"
-message = "`authn-resolver` (co-located by `api-gateway`, co-located by `oidc-authn-plugin`) is at preview: usable, but not declared stable"
+message = "`authn-resolver` is at preview: usable, but not declared stable"
 help = "nothing to do for now; this says what the product depends on"
 
 [diagnostics.location]
@@ -892,7 +925,7 @@ character = 10
 [[diagnostics]]
 code = "GBX0323"
 severity = "info"
-message = "`types-registry` (co-located by `authn-resolver`, co-located by `authz-resolver`, co-located by `oidc-authn-plugin`, co-located by `static-authz-plugin`) is at preview: usable, but not declared stable"
+message = "`types-registry` is at preview: usable, but not declared stable"
 help = "nothing to do for now; this says what the product depends on"
 
 [diagnostics.location]

@@ -1105,6 +1105,8 @@ mod tests {
             runtime_caps: BTreeSet::new(),
             colocated_deps: BTreeSet::new(),
             lifecycle: None,
+            gts_publication: None,
+            feature_gears: std::collections::BTreeMap::new(),
             provides: Vec::new(),
             consumes: Vec::new(),
             requires: Vec::new(),

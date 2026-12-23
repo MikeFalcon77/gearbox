@@ -81,6 +81,8 @@ pub fn demo_descriptor() -> GearDescriptor {
         runtime_caps: BTreeSet::default(),
         colocated_deps: BTreeSet::default(),
         lifecycle: None,
+        gts_publication: None,
+        feature_gears: std::collections::BTreeMap::new(),
         provides: Vec::new(),
         consumes: Vec::new(),
         requires: Vec::new(),

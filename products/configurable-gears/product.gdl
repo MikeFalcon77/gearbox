@@ -17,10 +17,10 @@ gdl_version = "1.4"
 # `git clean`, so a fixture written at run time is deleted by the run that needs
 # it. This product names the gears instead, and nothing here mutates.
 #
-# **Every gear is named explicitly, including the ones co-location would bring.**
-# `tenant-resolver` co-locates `types-registry` and `event-broker` co-locates
-# `cluster`, so both would arrive anyway -- but arriving is not being named, and
-# being named is the whole point of this file.
+# **Every gear is named explicitly, including the ones others need.**
+# `tenant-resolver` publishes to `types-registry` and `event-broker` consumes
+# `cluster`'s primitives, so both would be required anyway -- but being required
+# is not being named, and being named is the whole point of this file.
 
 product(
     id = "configurable-gears",
@@ -59,9 +59,10 @@ product(
 
     gears = [
         # Exposes `mode` -- a `DeploymentMode`, so a closed set a value can be
-        # refused against -- and `default_storage_backend`, with no default for
-        # either. The gear that makes both "refused at the field" and "a required
-        # field nothing supplies" observable without inventing a gear.
+        # refused against -- with no default. The gear that makes both "refused
+        # at the field" and "a required field nothing supplies" observable
+        # without inventing a gear. (`default_storage_backend`, its second such
+        # field, was removed upstream; `mode` alone carries both claims now.)
         use_gear("event-broker", source = "gears-rust"),
 
         # Declares `TenantResolverPluginClient` and exposes `vendor`, whose
@@ -101,6 +102,13 @@ product(
         # and a consumed contract nothing provides is GBX0404.
         use_gear("authz-resolver", source = "gears-rust",
             plugins = [plugin("static-authz-plugin")]),
+
+        # Nor this one: `api-gateway` consumes the AuthN contract (it used to
+        # name `authn-resolver` in its `deps`, which brought it in unnamed).
+        # Both profiles are development profiles, so the static plugin accepts
+        # any token; its `mode` has no default and must be written.
+        use_gear("authn-resolver", source = "gears-rust",
+            plugins = [plugin("static-authn-plugin", config = {"mode": "accept_all"})]),
     ],
 
     # AuthZ stays in the event broker's process: this product is about
@@ -111,6 +119,17 @@ product(
             contract = "authz-resolver/AuthZResolverApi@v1",
             mode = binding_mode.local,
         ),
+    ],
+
+    # The gateway's process in `prod` links the tenant authenticator, which
+    # every process serving REST needs (GBX0417), and the registry. Neither is
+    # reached through `deps` any more -- the gateway consumes `AuthNResolverApi`
+    # and the registry is consumed by authn-resolver and by every gear
+    # publishing GTS documents -- so without this each would be cut out into a
+    # process of its own, serving REST with no authenticator.
+    applications = [
+        application("api-gateway", anchor = "api-gateway",
+                    include = ["authn-resolver", "types-registry"], profiles = ["prod"]),
     ],
 
     # The event broker's operations declare permissions (gears-rust

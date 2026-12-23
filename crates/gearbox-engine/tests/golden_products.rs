@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use gearbox_engine::generate::{GenerateInput, TemplateSet, generate};
+use gearbox_engine::generate::{GenerateInput, TemplateSet, generate, relative, to_slash};
 use gearbox_engine::{SourceRoot, load_catalogue, load_product};
 use gearbox_ir::{FileEntry, SourceId};
 
@@ -60,6 +60,14 @@ fn kept(path: &str) -> bool {
 fn normalize(text: &str, source_root: &Path, out_root: &Path) -> String {
     let source = source_root.to_string_lossy().into_owned();
     let out = out_root.to_string_lossy().into_owned();
+    // A corpus set via GEARBOX_CORPUS_ROOT may be several directories
+    // below the common ancestor. Keep the entire suffix to distinguish it
+    // from unrelated directories with the same checkout name.
+    let checkout = relative(out_root, source_root)
+        .map(|path| to_slash(&path))
+        .map(|path| path.trim_start_matches("../").to_owned())
+        .filter(|suffix| !suffix.is_empty() && suffix != ".." && suffix != ".")
+        .map(|suffix| format!("/{suffix}/"));
     let mut normalized = String::with_capacity(text.len());
     for line in text.lines() {
         let mut line = line
@@ -77,11 +85,10 @@ fn normalize(text: &str, source_root: &Path, out_root: &Path) -> String {
             }
             line.replace_range(start..end, "<digest>");
         }
-        // Relative paths from the output tree to the checkout: `../../..` chains
-        // that end in the source root's directory name.
-        if let Some(name) = source_root.file_name().and_then(|n| n.to_str()) {
-            let marker = format!("/{name}/");
-            while let Some(pos) = line.find(&marker) {
+        // The demos also refer to the conventional sibling checkout in
+        // target_dir, even when the corpus itself is somewhere else.
+        for marker in checkout.as_deref().into_iter().chain(["/gears-rust/"]) {
+            while let Some(pos) = line.find(marker) {
                 let begin = line[..pos]
                     .rfind(['"', '\'', ' ', '='])
                     .map_or(0, |i| i + 1);
@@ -98,6 +105,20 @@ fn normalize(text: &str, source_root: &Path, out_root: &Path) -> String {
         normalized.push('\n');
     }
     normalized
+}
+
+#[test]
+fn nested_corpus_paths_keep_the_package_path() {
+    let source = repo().join("snapshots/revision/gears-rust");
+    let out = repo().join(".gearbox/product/dev");
+    assert_eq!(
+        normalize(
+            "path = \"../../../../snapshots/revision/gears-rust/gears/example\"\ntarget_dir = \"../../../gears-rust/target\"",
+            &source,
+            &out,
+        ),
+        "path = \"<gears-rust>/gears/example\"\ntarget_dir = \"<gears-rust>/target\"\n",
+    );
 }
 
 /// Every profile of `product`, resolved and generated, as one normalized text.
