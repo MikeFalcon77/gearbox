@@ -269,8 +269,7 @@ fn a_completed_load_is_cached() {
     .unwrap();
     std::fs::write(
         crate_dir.join("src/lib.rs"),
-        "#[toolkit::gear(\n    name = \"demo\",\n    capabilities = [stateless],\n    \
-         lifecycle(entry = \"serve\")\n)]\npub struct DemoGear;\n",
+        "#[toolkit::gear(name = \"demo\")]\npub struct DemoGear;\n",
     )
     .unwrap();
 

@@ -40,11 +40,7 @@ gear(
 }
 
 const GEAR_RS: &str = r#"
-#[toolkit::gear(
-    name = "demo",
-    capabilities = [stateless],
-    lifecycle(entry = "serve")
-)]
+#[toolkit::gear(name = "demo")]
 pub struct DemoGear;
 "#;
 

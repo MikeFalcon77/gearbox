@@ -332,6 +332,8 @@ dependencies = [
 [[package]]
 name = "cf-gears-toolkit-macro-model"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97b32e240efc97b746e83401474401f238cfba10a8c109d111462365d59d2c2f"
 dependencies = [
  "heck",
  "proc-macro2",
