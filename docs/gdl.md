@@ -348,6 +348,8 @@ One Cargo feature the gear offers, for `gear(cargo_features = [...])`. `name` is
 
 `cargo_features` distinguishes absent from empty. Absent means nobody has curated this gear and a client falls back to the crate's whole `[features]` table, labelled uncurated. `cargo_features = []` is a curation that offers nothing, which is the right answer for a crate whose only feature gates its own tests.
 
+A feature can compile a second gear in the same crate: a `#[toolkit::gear]` behind `#[cfg(feature = ...)]` is built and registered only when the feature is on. A product that selects such a feature without planning that gear is **GBX0327**, error: the binary would register a gear the lock does not place, configure or bind. Select the gated gear as well (and describe it, if no description does), or drop the feature. `api-contracts`' `grpc-server`, which compiles `api-contracts-grpc`, is the corpus case.
+
 ### `helm_chart(...)` → unit chart
 
 ```
@@ -578,6 +580,19 @@ Missing or extra dependencies are **GBX0214** and block generation. Rust still
 supplies the actual linking edges. Omission remains supported for legacy
 projection-only descriptions; `deps = []` explicitly asserts no dependencies.
 Contract consumption (`consumes`) remains separate and may cross processes.
+
+A gear (or plugin) whose `gts_publication` manifest is non-empty consumes the
+registry contract its publisher wires (`types-registry/PlatformTypesRegistryApi`):
+the runtime registers it as a client of the publisher's gear. The catalogue
+records that as a critical requirement `<gear>#contract.gts-publication[0]`
+unless the gear already consumes or provides the contract, so a product binds it, places
+it and generates its `consumer_wiring` like any other consumption. A
+publication whose registry the catalogue cannot locate is **GBX0608**.
+
+A `#[toolkit::provides]` in Rust with no matching `provide(...)` in the
+description is still projected when the catalogue locates the contract
+elsewhere, and reported as **GBX0216** (warning): the provider exists at
+runtime, and dropping it would leave every consumer unbound.
 
 `rest_planes` (GDL 1.3) says which authentication planes the gear's REST operations use:
 `"tenant"` (a tenant bearer token) and `"platform"` (the platform token,
@@ -995,6 +1010,7 @@ This table is the authoring subset, curated and hand-written, because the stage 
 | GBX0116 | a credential is written into the file | validate / resolve |
 | GBX0111 | `--profile` asked for a profile the file does not declare | resolve |
 | GBX0316 | a selected feature belongs to another deployment kind | resolve |
+| GBX0327 | a selected feature compiles a gear the product does not plan | resolve |
 | GBX0506 | a provider needs a credential and the scope names no source | resolve |
 | GBX0508 | a `cluster_profile` name no selected gear implements | resolve |
 | GBX0318 | a gear's roles cannot all be deployed (warning) | resolve |
@@ -1101,6 +1117,9 @@ product(
         use_gear("api-contracts", source = "gears-rust"),
         use_gear("api-contracts-consumer", source = "gears-rust"),
         use_gear("cluster", source = "gears-rust"),
+        # authn-resolver consumes `PlatformTypesRegistryApi`; nothing's `deps`
+        # pulls its provider in, so it is selected here.
+        use_gear("types-registry", source = "gears-rust"),
         use_gear("authn-resolver", source = "gears-rust", plugins = [
             plugin("static-authn-plugin", profiles = ["dev", "local"],
                    config = {"mode": "accept_all"}),
@@ -1134,6 +1153,13 @@ product(
         ),
     ],
     applications = [
+        # The gateway's process, named as each profile names its host: it links
+        # the tenant authenticator (GBX0417) and the registry, which consumed
+        # contracts would otherwise move out of it.
+        application("gateway", anchor = "api-gateway",
+                    include = ["authn-resolver", "types-registry"], profiles = ["local"]),
+        application("api-gateway", anchor = "api-gateway",
+                    include = ["authn-resolver", "types-registry"], profiles = ["prod"]),
         application("api-contracts", anchor = "api-contracts", include = ["authn-resolver"],
                     profiles = ["local", "prod"]),
         application("audit", anchor = "api-contracts-consumer", include = ["authn-resolver"],

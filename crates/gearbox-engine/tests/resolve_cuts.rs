@@ -64,6 +64,14 @@ fn the_one_declared_edge_in_the_slice_is_severable() {
     // This is the edge the whole slice was chosen to contain: without at least
     // one genuinely severable declared edge the resolver would be correct and
     // undemonstrable, which is a named risk in the PRD.
+    //
+    // It is no longer the only one. Upstream moved two `deps` to declared
+    // consumptions -- api-gateway consumes `AuthNResolverApi` and
+    // authn-resolver consumes `PlatformTypesRegistryApi` -- and a gear's
+    // non-empty GTS publication is a consumption of the registry it registers
+    // with, here from the dev profile's `static-authn-plugin`. Each is a
+    // declared contract edge to a provider nothing co-locates, so each is
+    // severable; the product keeps them in one process with a host pin.
     require!(cat, prod);
     let r = resolve(&cat, &prod, &pid("dev"));
 
@@ -93,8 +101,24 @@ fn the_one_declared_edge_in_the_slice_is_severable() {
                 "api-contracts".to_owned(),
                 "api-contracts/PaymentApi@v2".to_owned()
             ),
+            (
+                "api-gateway".to_owned(),
+                "authn-resolver".to_owned(),
+                "authn-resolver/AuthNResolverApi@v1".to_owned()
+            ),
+            (
+                "authn-resolver".to_owned(),
+                "types-registry".to_owned(),
+                "types-registry/PlatformTypesRegistryApi@v1".to_owned()
+            ),
+            (
+                "static-authn-plugin".to_owned(),
+                "types-registry".to_owned(),
+                "types-registry/PlatformTypesRegistryApi@v1".to_owned()
+            ),
         ],
-        "both majors are consumed and both are severable"
+        "both majors are consumed and both are severable, beside the declared \
+         authentication and registry edges"
     );
 }
 
@@ -138,12 +162,18 @@ fn nothing_in_the_slice_is_severable_if_declared_and_that_is_the_finding() {
         .filter(|g| !g.provides.is_empty())
         .map(|g| &g.id)
         .collect();
+    // `authn-resolver` provides `AuthNResolverApi` now, and `types-registry`
+    // provides its registry contracts from its Rust attributes alone (its
+    // gear.gdl declares no `provides`, reported as GBX0216). Neither reaches a
+    // gear in this product through `deps`, so the work list stays empty.
     assert_eq!(
         providers,
         vec![
             &gid("api-contracts"),
+            &gid("authn-resolver"),
             &gid("authz-resolver"),
             &gid("cluster"),
+            &gid("types-registry"),
         ],
         "the emptiness above depends on which gears provide anything at all"
     );

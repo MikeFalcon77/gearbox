@@ -22,6 +22,8 @@ use gearbox_ir::{Catalogue, DiagnosticCode, GearId, RuntimeCap, Severity, Source
 
 #[path = "common/corpus.rs"]
 mod corpus_support;
+#[path = "common/upstream_drift.rs"]
+mod upstream_drift;
 
 fn gears_rust() -> Option<PathBuf> {
     corpus_support::root()
@@ -73,6 +75,9 @@ fn the_slice_loads_without_unexpected_diagnostics() {
         .filter(|d| {
             !(d.code == DiagnosticCode::GdlUnitChartMissing && d.message.starts_with("`cluster`"))
         })
+        // Descriptions gears-rust has not updated after changing the Rust; each
+        // is listed, explained and checked in `common/upstream_drift.rs`.
+        .filter(|d| !upstream_drift::is_known(d))
         .map(|d| format!("[{}] {}", d.code, d.message))
         .collect();
     assert!(
@@ -80,13 +85,20 @@ fn the_slice_loads_without_unexpected_diagnostics() {
         "unexpected diagnostics:\n{}",
         problems.join("\n")
     );
-    // Every gear with code in gears-rust's main: fifty-five, plugins included.
+    upstream_drift::assert_still_reported(catalogue.diagnostics.iter());
+    // Every gear with code in gears-rust's main (809ae6dba): fifty-eight,
+    // plugins included.
     //
     // The assertion above is the one that matters -- every description and
     // not one diagnostic between them. The count is here so that a corpus
     // moving underneath the suite is found in one place rather than inferred
     // from a stranger failure elsewhere.
-    assert_eq!(catalogue.gears.len(), 55, "the slice gears");
+    assert_eq!(
+        catalogue.gears.len(),
+        58,
+        "the slice gears: {:?}",
+        catalogue.gears.keys().collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -123,21 +135,32 @@ fn capabilities_and_dependencies_are_projected() {
         [RuntimeCap::Rest, RuntimeCap::RestHost, RuntimeCap::Stateful]
     );
 
-    // From `deps = [grpc_hub, authn_resolver]`, snake to kebab as the macro does.
+    // From `deps = [grpc_hub]`, snake to kebab as the macro does.
     assert_eq!(
         gateway
             .colocated_deps
             .iter()
             .map(GearId::as_str)
             .collect::<Vec<_>>(),
-        ["authn-resolver", "grpc-hub"]
+        ["grpc-hub"]
     );
 
-    // And the closure the whole resolver rests on is therefore real.
+    // The gateway reaches authn-resolver through a consumed contract now
+    // (`#[toolkit::consumes(contract = AuthNResolverApi, from = "authn-resolver")]`),
+    // not through `deps`: a severable edge, so it is in `consumes` and the
+    // link-time closure stops at grpc-hub.
+    assert_eq!(
+        gateway
+            .consumes
+            .iter()
+            .filter_map(|r| r.contract().map(gearbox_ir::ContractId::as_str))
+            .collect::<Vec<_>>(),
+        ["authn-resolver/AuthNResolverApi@v1"]
+    );
     let closure = catalogue.colocation_closure(&gid("api-gateway"));
     assert!(
-        closure.contains(&gid("types-registry")),
-        "transitively, via authn-resolver"
+        !closure.contains(&gid("authn-resolver")) && !closure.contains(&gid("types-registry")),
+        "a consumed provider is not linked: {closure:?}"
     );
 }
 
@@ -227,7 +250,11 @@ fn contract_identity_is_projected_from_the_contract_attribute() {
     // surface projectable rather than restated: the contract is read out of the
     // SDK, and the description only names the trait as a join key. Cluster's
     // four coordination contracts arrived when the gear published them as gRPC
-    // providers (gears-rust ADR-0010 section 4).
+    // providers (gears-rust ADR-0010 section 4). AuthN's and the two registry
+    // contracts arrived when gears moved those edges from `deps` to
+    // `#[toolkit::consumes]`, and descriptions began to `provide` and `consume`
+    // them (api-gateway and settings-service consume `AuthNResolverApi`;
+    // authn-resolver and resource-group consume the registry's).
     let catalogue = require_tree!();
     let ids: Vec<&str> = catalogue
         .contracts
@@ -239,11 +266,14 @@ fn contract_identity_is_projected_from_the_contract_attribute() {
         [
             "api-contracts/PaymentApi@v1",
             "api-contracts/PaymentApi@v2",
+            "authn-resolver/AuthNResolverApi@v1",
             "authz-resolver/AuthZResolverApi@v1",
             "cluster/ClusterCacheApi@v1",
             "cluster/ClusterProfileApi@v1",
             "cluster/DistributedLockApi@v1",
             "cluster/LeaderElectionApi@v1",
+            "types-registry/PlatformTypesRegistryApi@v1",
+            "types-registry/TypesRegistryApi@v1",
         ]
     );
 
@@ -262,6 +292,155 @@ fn contract_identity_is_projected_from_the_contract_attribute() {
     // The REST projection is declared, so it survives the merge.
     assert_eq!(v2.rest.as_ref().unwrap().base_path, "/api-contracts/v2");
     assert!(v2.rest.as_ref().unwrap().require_full_coverage);
+}
+
+#[test]
+fn a_gts_publication_is_a_consumption_of_the_registry_its_publisher_wires() {
+    // settings-service writes `gts_publication(...)` with no `publisher`, so the
+    // model's default applies, and that module in types-registry-sdk says
+    // `pub type Registry = dyn crate::PlatformTypesRegistryApi;` and
+    // `PROVIDER = "types-registry"`. The runtime wires that client as a
+    // consumption of the publishing gear before `init`, so the catalogue
+    // carries one -- for a plugin too: oidc-authn-plugin publishes its plugin
+    // instance and consumes nothing else.
+    let catalogue = require_tree!();
+    let registry = "types-registry/PlatformTypesRegistryApi@v1";
+    for publisher in ["settings-service", "oidc-authn-plugin"] {
+        let gear = catalogue.gear(&gid(publisher)).unwrap();
+        let publication = gear
+            .gts_publication
+            .as_ref()
+            .unwrap_or_else(|| panic!("{publisher} publishes GTS documents"));
+        assert_eq!(publication.publisher, "::types_registry_sdk::publication");
+        assert_eq!(
+            publication
+                .registry
+                .as_ref()
+                .map(gearbox_ir::ContractId::as_str),
+            Some(registry)
+        );
+        let requirement = gear
+            .consumes
+            .iter()
+            .find(|r| r.contract().is_some_and(|c| c.as_str() == registry))
+            .unwrap_or_else(|| panic!("{publisher} consumes the registry: {:?}", gear.consumes));
+        assert_eq!(
+            requirement.id.as_str(),
+            format!("{publisher}#contract.gts-publication[0]")
+        );
+        assert_eq!(
+            requirement.declared_provider().map(GearId::as_str),
+            Some("types-registry")
+        );
+    }
+    // authn-resolver declares the same consumption itself, and keeps only that.
+    let authn = catalogue.gear(&gid("authn-resolver")).unwrap();
+    assert_eq!(
+        authn
+            .consumes
+            .iter()
+            .filter(|r| r.contract().is_some_and(|c| c.as_str() == registry))
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>(),
+        ["authn-resolver#contract.consumes[0]"]
+    );
+    // A system gear may not publish (the model refuses it), and does not.
+    assert!(
+        catalogue
+            .gear(&gid("types-registry"))
+            .unwrap()
+            .gts_publication
+            .is_none()
+    );
+}
+
+#[test]
+fn a_feature_gated_second_gear_does_not_make_its_crate_ambiguous() {
+    // cf-api-contracts declares `api-contracts` in every build and
+    // `api-contracts-grpc` only under `grpc-server`
+    // (`#[cfg(feature = "grpc-server")] pub mod grpc_gear;`), which its
+    // defaults do not enable. The description has no `attr`, and in the build
+    // it states there is one gear to describe.
+    let catalogue = require_tree!();
+    let gear = catalogue
+        .gear(&gid("api-contracts"))
+        .expect("api-contracts");
+    assert_eq!(gear.package.lib_ident, "cf_api_contracts");
+    assert!(
+        catalogue.gear(&gid("api-contracts-grpc")).is_none(),
+        "the gated gear has no description and is not invented"
+    );
+    // Nor does its code count against `api-contracts`: only `grpc_gear.rs`
+    // resolves `AuthNResolverApi`, and that module is not in the build.
+    assert!(
+        !catalogue.diagnostics.iter().any(|d| {
+            d.code == DiagnosticCode::ValidateUndeclaredClientUse
+                && d.message.starts_with("`api-contracts`")
+        }),
+        "{:#?}",
+        catalogue.diagnostics
+    );
+
+    // The same crate, scanned without the build: both attributes are
+    // candidates, and the locator still refuses to choose between them.
+    let root = gears_rust().unwrap();
+    let files =
+        gearbox_project::scan_crate(&root.join("examples/toolkit/api-contracts/api-contracts"))
+            .expect("scan api-contracts");
+    let err = gearbox_project::locate_gear_attribute(&files, "api-contracts", None)
+        .expect_err("two attributes, no build to evaluate");
+    assert!(err.to_string().contains("declares 2 gears"), "{err}");
+
+    // What the feature would compile is on the gear, for a product to answer.
+    assert_eq!(
+        gear.feature_gears,
+        [(
+            "grpc-server".to_owned(),
+            vec!["api-contracts-grpc".to_owned()]
+        )]
+        .into()
+    );
+}
+
+#[test]
+fn a_product_selecting_the_gated_feature_is_told_what_it_compiles() {
+    // `gear.gdl` offers `feature("grpc-server")`, and its header says the
+    // feature adds a second gear. A product taking it would link and register
+    // `api-contracts-grpc`, which nothing describes: GBX0327, at resolve.
+    let catalogue = require_tree!();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../products/payments-demo/product.gdl");
+    let mut intent = gearbox_engine::product::load_product(&path, None)
+        .intent
+        .expect("the product evaluates");
+    let dev = gearbox_ir::ProfileId::new("dev").unwrap();
+    let gated = |intent: &gearbox_ir::ProductIntent| -> Vec<String> {
+        gearbox_engine::resolve::resolve(&catalogue, intent, &dev)
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == DiagnosticCode::TopologyFeatureCompilesUnplannedGear)
+            .map(|d| d.message.clone())
+            .collect()
+    };
+    assert_eq!(gated(&intent), Vec::<String>::new(), "the described build");
+
+    intent
+        .selected_gears
+        .iter_mut()
+        .find(|s| s.gear.as_str() == "api-contracts")
+        .unwrap()
+        .features
+        .push("grpc-server".to_owned());
+    let found = gated(&intent);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with(
+            "`api-contracts` selects the Cargo feature `grpc-server`, which compiles the gear \
+             `api-contracts-grpc` in the same crate; no description in the catalogue declares it"
+        ),
+        "{}",
+        found[0]
+    );
 }
 
 #[test]

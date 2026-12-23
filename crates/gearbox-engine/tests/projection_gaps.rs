@@ -97,10 +97,14 @@ fn an_argument_the_model_does_not_know_is_an_error_at_that_argument() {
 /// What the model reads and the catalogue has no field for is the gap now.
 #[test]
 fn an_argument_the_catalogue_cannot_carry_is_reported() {
-    let catalogue = catalogue(r#"name = "demo", gts_publication(crates = [demo_sdk])"#);
+    let catalogue = catalogue(r#"name = "demo", lifecycle(stop_timeout_fn = "grace")"#);
     let d = found(&catalogue).expect("GBX0608");
     assert_eq!(d.severity, Severity::Warning);
-    assert!(d.message.contains("gts_publication"), "{}", d.message);
+    assert!(
+        d.message.contains("lifecycle.stop_timeout_fn"),
+        "{}",
+        d.message
+    );
     // The range's own contract: a claim about another repository has to cite
     // what it read. `every_runtime_gap_code_requires_evidence` enforces the
     // column; this enforces a value in it.
@@ -123,11 +127,12 @@ fn an_argument_the_catalogue_cannot_carry_is_reported() {
 #[test]
 fn several_unmodelled_arguments_are_one_report_naming_all_of_them() {
     let catalogue = catalogue(
-        r#"name = "demo", lifecycle(stop_timeout_fn = "grace"), gts_publication(crates = [demo_sdk])"#,
+        r#"name = "demo", lifecycle(await_ready, stop_timeout_fn = "grace", ready_warn_after = "5s")"#,
     );
     let d = found(&catalogue).expect("GBX0608");
     assert!(
-        d.message.contains("lifecycle.stop_timeout_fn") && d.message.contains("gts_publication"),
+        d.message.contains("lifecycle.stop_timeout_fn")
+            && d.message.contains("lifecycle.ready_warn_after"),
         "{}",
         d.message
     );
@@ -139,6 +144,52 @@ fn several_unmodelled_arguments_are_one_report_naming_all_of_them() {
             .count(),
         1,
         "one gear is one gap, however many arguments it is"
+    );
+}
+
+/// `gts_publication(...)` used to be an unmodelled argument. The catalogue
+/// carries it now -- the fact is on the gear, not dropped -- and what stays a
+/// gap is the one thing it cannot do here: name the registry. The runtime wires
+/// a publication as a consumption of the publisher's registry before `init`;
+/// with no description locating `types_registry_sdk`, that edge has no contract
+/// to stand on, and the resolver could neither place nor bind it.
+#[test]
+fn a_publication_whose_registry_is_unknown_is_reported_as_unplaced() {
+    let catalogue = catalogue(
+        r#"name = "demo", gts_publication(crates = [crate, demo_sdk], entities = Self::documents)"#,
+    );
+    let gear = catalogue
+        .gear(&GearId::new("demo").unwrap())
+        .expect("a gap is not a rejection");
+    let publication = gear
+        .gts_publication
+        .as_ref()
+        .expect("the publication is on the gear");
+    assert_eq!(publication.crates, ["crate", "demo_sdk"]);
+    assert_eq!(publication.entities.as_deref(), Some("Self::documents"));
+    assert_eq!(publication.publisher, "::types_registry_sdk::publication");
+    assert_eq!(publication.registry, None);
+    assert!(gear.consumes.is_empty(), "no contract, no requirement");
+
+    let d = found(&catalogue).expect("GBX0608");
+    assert_eq!(d.severity, Severity::Warning);
+    assert!(
+        d.message.starts_with(
+            "`demo` publishes GTS documents through `::types_registry_sdk::publication`, whose \
+             registry contract no described SDK locates"
+        ),
+        "{}",
+        d.message
+    );
+    assert!(d.evidence.is_some() && d.help.is_some(), "{d:?}");
+    // The argument itself is modelled: one report, about the placement.
+    assert_eq!(
+        catalogue
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == DiagnosticCode::GapUnmodelledGearArgument)
+            .count(),
+        1
     );
 }
 

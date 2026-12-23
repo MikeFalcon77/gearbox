@@ -19,9 +19,21 @@ use gearbox_ir::{DiagnosticCode, Severity, SourceId};
 
 #[path = "common/corpus.rs"]
 mod corpus_support;
+#[path = "common/upstream_drift.rs"]
+mod upstream_drift;
 
 fn gears_rust() -> Option<PathBuf> {
     corpus_support::root()
+}
+
+/// The errors in `report` other than gears-rust's known description drift.
+fn unexpected_errors(report: &gearbox_engine::validate::ValidateReport) -> Vec<String> {
+    report
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error && !upstream_drift::is_known(d))
+        .map(|d| format!("[{}] {}", d.code, d.message))
+        .collect()
 }
 
 fn roots() -> Option<Vec<SourceRoot>> {
@@ -138,10 +150,15 @@ fn the_real_tree_has_no_unexpected_diagnostics() {
         .filter(|d| {
             !(d.code == DiagnosticCode::GdlUnitChartMissing && d.message.starts_with("`cluster`"))
         })
+        // Descriptions that have not followed their gear's Rust; listed and
+        // explained in `common/upstream_drift.rs`, and checked still to occur.
+        .filter(|d| !upstream_drift::is_known(d))
         .map(|d| format!("[{}] {}", d.code, d.message))
         .collect();
     assert!(problems.is_empty(), "{problems:#?}");
-    assert!(!report.has_errors());
+    upstream_drift::assert_still_reported(report.diagnostics.iter());
+    let errors = unexpected_errors(&report);
+    assert!(errors.is_empty(), "{errors:#?}");
 }
 
 #[test]
@@ -149,7 +166,8 @@ fn the_real_product_selects_only_described_gears() {
     require_tree!(roots);
     let (_dir, intent) = product_with(&[]);
     let report = validate(&roots, Some(&intent));
-    assert_eq!(report.error_count(), 0, "{:#?}", report.diagnostics);
+    let errors = unexpected_errors(&report);
+    assert!(errors.is_empty(), "{errors:#?}");
 }
 
 /// A source root holding one undescribed crate, `widgets/widget`.
@@ -276,7 +294,16 @@ fn a_described_gear_is_never_reported_as_undescribed() {
             .is_none(),
         "api-gateway is described, so the search must not offer it"
     );
-    assert!(!report.has_errors());
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .all(|d| d.code != DiagnosticCode::ValidateMissingDescription),
+        "{:#?}",
+        report.diagnostics
+    );
+    let errors = unexpected_errors(&report);
+    assert!(errors.is_empty(), "{errors:#?}");
 }
 
 #[test]

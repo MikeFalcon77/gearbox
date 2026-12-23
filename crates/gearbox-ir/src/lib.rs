@@ -21,9 +21,9 @@ pub mod ui;
 pub use catalogue::{
     CargoFeature, Catalogue, ConfigFieldDecl, ConfigFieldType, ConfigSchema, DeclaredRole,
     DesignGear, DocUrls, EndpointDecl, ExtensionPointDecl, GearDescriptor, GearDocs, GitOrigin,
-    GtsTypeDecl, Implementation, LifecycleDecl, LoadStage, Located, Maturity, PendingGear,
-    PluginImpl, ResolvedSource, RestPlane, RuntimeCap, Scenario, SourceKind, UnitChart, Visibility,
-    is_valid_permission_name,
+    GtsPublicationDecl, GtsTypeDecl, Implementation, LifecycleDecl, LoadStage, Located, Maturity,
+    PendingGear, PluginImpl, ResolvedSource, RestPlane, RuntimeCap, Scenario, SourceKind,
+    UnitChart, Visibility, is_valid_permission_name,
 };
 pub use contract::{
     CargoRef, ContractDescriptor, ContractKind, ContractVersion, Ecosystem, GrpcProjection,

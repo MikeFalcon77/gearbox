@@ -53,8 +53,9 @@ fn the_real_event_broker_gear_projects() {
         gear.lifecycle
     );
     assert!(
-        gear.unmodelled.iter().any(|u| u == "gts_publication"),
-        "gts_publication(...) is read and reported as a gap, not a parse failure: {:?}",
+        gear.gts_publication.is_some() && gear.unmodelled.is_empty(),
+        "gts_publication(...) is read and carried, not a parse failure or a gap: {:?} {:?}",
+        gear.gts_publication,
         gear.unmodelled
     );
 

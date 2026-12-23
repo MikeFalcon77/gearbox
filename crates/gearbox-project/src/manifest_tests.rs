@@ -170,3 +170,93 @@ fn the_real_tree_agrees_with_what_the_descriptions_declare() {
     // are outside `gears-rust`'s rule. Said here so the missing corpus case
     // reads as a decision rather than as coverage that quietly vanished.
 }
+
+// -- which of the crate's own features a build turns on --------------------
+
+/// The features a build of `manifest` enables with exactly `requested`.
+fn enabled(manifest: &str, default_features: bool, requested: &[&str]) -> BTreeSet<String> {
+    let requested: Vec<String> = requested.iter().map(|r| (*r).to_owned()).collect();
+    let dir = crate_with(manifest);
+    let out = project_manifest(&dir)
+        .unwrap()
+        .enabled_features(default_features, &requested);
+    std::fs::remove_dir_all(&dir).ok();
+    out
+}
+
+fn only(name: &str) -> BTreeSet<String> {
+    BTreeSet::from([name.to_owned()])
+}
+
+const OPTIONAL_HUB: &str = r#"
+[package]
+name = "c"
+version = "0.1.0"
+[dependencies]
+grpc_hub = { version = "1", optional = true }
+"#;
+
+/// `x/f` on an optional `x` enables `x` too, and with no `dep:x` anywhere that
+/// turns on the implicit feature `x` -- so `cfg(feature = "grpc_hub")` holds.
+/// Cargo's rule, checked against a real build in `target/pr2/probe`.
+#[test]
+fn a_dep_feature_on_an_optional_dependency_turns_on_its_implicit_feature() {
+    let manifest =
+        format!("{OPTIONAL_HUB}[features]\ndefault = [\"grpc\"]\ngrpc = [\"grpc_hub/server\"]\n");
+    assert!(enabled(&manifest, false, &["grpc"]).contains("grpc_hub"));
+    assert!(
+        enabled(&manifest, true, &[]).contains("grpc_hub"),
+        "through `default` too"
+    );
+    assert!(!enabled(&manifest, false, &[]).contains("grpc_hub"));
+}
+
+/// `x?/f` is weak: it changes `x`'s features only when something else enables
+/// `x`.
+#[test]
+fn a_weak_dep_feature_does_not_turn_on_the_dependency() {
+    let manifest = format!("{OPTIONAL_HUB}[features]\ngrpc = [\"grpc_hub?/server\"]\n");
+    assert_eq!(enabled(&manifest, false, &["grpc"]), only("grpc"));
+}
+
+/// A `dep:x` anywhere in `[features]` removes the implicit feature `x`, so
+/// `x/f` enables the dependency but no `cfg(feature = "x")` of this crate.
+#[test]
+fn dep_syntax_anywhere_hides_the_implicit_feature() {
+    let manifest = format!(
+        "{OPTIONAL_HUB}[features]\ngrpc = [\"grpc_hub/server\"]\nhub = [\"dep:grpc_hub\"]\n"
+    );
+    assert_eq!(enabled(&manifest, false, &["grpc"]), only("grpc"));
+    assert_eq!(enabled(&manifest, false, &["hub"]), only("hub"));
+}
+
+/// A non-optional dependency has no implicit feature to turn on.
+#[test]
+fn a_dep_feature_on_a_required_dependency_names_no_feature_of_this_crate() {
+    let manifest = r#"
+[package]
+name = "c"
+version = "0.1.0"
+[dependencies]
+grpc_hub = "1"
+[features]
+grpc = ["grpc_hub/server"]
+"#;
+    assert_eq!(enabled(manifest, false, &["grpc"]), only("grpc"));
+}
+
+/// An optional dependency under `[target.'cfg(..)'.dependencies]` is optional
+/// all the same, and keyed by its key rather than by a `package` rename.
+#[test]
+fn a_target_specific_renamed_optional_dependency_counts() {
+    let manifest = r#"
+[package]
+name = "c"
+version = "0.1.0"
+[target.'cfg(unix)'.dependencies]
+hub = { package = "grpc-hub", version = "1", optional = true }
+[features]
+grpc = ["hub/server"]
+"#;
+    assert!(enabled(manifest, false, &["grpc"]).contains("hub"));
+}

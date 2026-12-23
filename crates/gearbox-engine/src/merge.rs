@@ -55,6 +55,11 @@ pub struct MergedGear {
     /// (`get::<dyn Trait>()`), checked against its declarations once every
     /// contract is known (GBX0215).
     pub client_uses: std::collections::BTreeSet<String>,
+    /// The `#[toolkit::provides]` entries no `provide(...)` record declares.
+    ///
+    /// The description may name no SDK at all, so the contract is found once
+    /// every description has been read (GBX0216).
+    pub undescribed_provides: Vec<gearbox_project::ProjectedProvide>,
 }
 
 /// An error attributable to the description, naming the file and no position.
@@ -273,6 +278,22 @@ pub fn merge(
             provided_contracts.push(contract);
         }
     }
+    // The reverse direction: a Rust provider the description does not
+    // declare. Kept for the catalogue, which can locate the contract once
+    // every description is read.
+    let undescribed_provides: Vec<gearbox_project::ProjectedProvide> = projected
+        .provides
+        .iter()
+        .filter(|offered| {
+            !decl.provides.iter().any(|record| {
+                record.contract == offered.contract_ident
+                    || contracts_by_trait
+                        .get(&record.contract)
+                        .is_some_and(|c| c.trait_ident == offered.contract_ident)
+            })
+        })
+        .cloned()
+        .collect();
 
     let mut consumes = Vec::new();
     for (ordinal, record) in decl.consumes.iter().enumerate() {
@@ -468,6 +489,18 @@ pub fn merge(
             stop_timeout: l.stop_timeout.clone(),
             await_ready: l.await_ready,
         }),
+        // Projected. The registry contract is the publisher module's statement,
+        // read once every contract is known (`catalogue::resolve_publication_registries`).
+        gts_publication: projected.gts_publication.as_ref().map(|p| {
+            gearbox_ir::GtsPublicationDecl {
+                crates: p.crates.clone(),
+                entities: p.entities.clone(),
+                publisher: p.publisher.clone(),
+                registry: None,
+            }
+        }),
+        // Read from the crate's gates by the catalogue, which holds its manifest.
+        feature_gears: BTreeMap::new(),
         provides,
         consumes,
         requires,
@@ -518,6 +551,7 @@ pub fn merge(
         consumed: consumed_contracts,
         implemented_traits: plugin.implemented.clone(),
         client_uses: std::collections::BTreeSet::new(),
+        undescribed_provides,
     })
 }
 

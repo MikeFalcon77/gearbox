@@ -48,19 +48,24 @@ product(
     ],
     default_profile = "dev",
 
-    # Note what is NOT listed: grpc-hub, authn-resolver, types-registry and
-    # cluster. They arrive through the colocated_deps closure, which is a
-    # link-time fact the resolver may never sever.
+    # Note what is NOT listed: grpc-hub. It arrives through api-gateway's
+    # `deps = [grpc_hub]`, the colocated_deps closure, which is a link-time
+    # fact the resolver may never sever.
     gears = [
         use_gear("api-gateway", source = "gears-rust"),
         use_gear("service-discovery", source = "gears-rust"),
         use_gear("api-contracts", source = "gears-rust"),
         use_gear("api-contracts-consumer", source = "gears-rust"),
 
-        # Selected explicitly, because nothing pulls it: the closure comment
-        # above is true of grpc-hub, authn-resolver and types-registry, but
-        # `cluster` arrives only through `deps = [cluster]`, and the one gear in
-        # the corpus that declares that edge has no description. Without it in
+        # Selected explicitly, because no `deps` edge pulls it: authn-resolver
+        # (below) consumes `PlatformTypesRegistryApi` from types-registry, and a
+        # contract a gear consumes is bound inside the product, never added to
+        # it -- leave this out and the product is GBX0404.
+        use_gear("types-registry", source = "gears-rust"),
+
+        # Selected explicitly, because nothing pulls it either: `cluster`
+        # arrives only through `deps = [cluster]`, and the one gear in the
+        # corpus that declares that edge has no description. Without it in
         # the closure the provider registry is empty and every cluster
         # requirement resolves to GBX0505 -- the providers are projected from
         # `ClusterGear::provider_registry()`, so the gear has to be present for
@@ -151,9 +156,20 @@ product(
     ],
 
     applications = [
+        # The gateway's process, named as each profile names its host. It links
+        # the tenant authenticator, which every process serving REST needs
+        # (GBX0417), and the registry. Both used to arrive here through the
+        # gateway's `deps`, which now name only grpc-hub: the gateway consumes
+        # `AuthNResolverApi`, and the registry is consumed by authn-resolver and
+        # by every gear publishing GTS documents -- severable edges, which would
+        # otherwise give the registry a process of its own.
+        application("gateway", anchor = "api-gateway",
+                    include = ["authn-resolver", "types-registry"], profiles = ["local"]),
+        application("api-gateway", anchor = "api-gateway",
+                    include = ["authn-resolver", "types-registry"], profiles = ["prod"]),
         # A worker that serves REST validates tenant tokens itself, so each one
-        # links the tenant authenticator (GBX0417). `api-contracts` is the
-        # provider side of the remote PaymentApi binding.
+        # links the tenant authenticator too. `api-contracts` is the provider
+        # side of the remote PaymentApi binding.
         application("api-contracts", anchor = "api-contracts", include = ["authn-resolver"],
                     profiles = ["local", "prod"]),
         application("audit", anchor = "api-contracts-consumer", include = ["authn-resolver"],

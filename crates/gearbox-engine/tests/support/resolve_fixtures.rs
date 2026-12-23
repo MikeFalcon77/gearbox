@@ -61,6 +61,8 @@ pub fn descriptor(id: &str) -> GearDescriptor {
         runtime_caps: [].into_iter().collect(),
         colocated_deps: [].into_iter().collect(),
         lifecycle: None,
+        gts_publication: None,
+        feature_gears: std::collections::BTreeMap::new(),
         provides: Vec::new(),
         consumes: Vec::new(),
         requires: Vec::new(),

@@ -547,8 +547,8 @@ test.describe("Add Gear shows consequences before the write", () => {
     // Staging an undeclared free key was the mechanism; configuration belongs to
     // the product, so the diagnostic has to come from the addition alone.
     // `event-broker` supplies it: `EventBrokerConfig` declares no default for
-    // `mode` or `default_storage_backend` and nothing in `payments-demo` sets
-    // them, so adding it introduces GBX0120 that the current resolution does not
+    // `mode` and nothing in `payments-demo` sets it. Adding the gear
+    // introduces GBX0120 that the current resolution does not
     // have -- which is exactly what `newDiagnostics` subtracts to.
     //
     // Staged, not written -- Cancel ends the test and nothing reaches the file.

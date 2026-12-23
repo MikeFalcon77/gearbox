@@ -20,7 +20,7 @@ export interface DiagnosticCodeDoc {
   readonly prevents?: string;
 }
 
-/** Every code the engine can emit: 125, ordered as the catalogue declares them. */
+/** Every code the engine can emit: 128, ordered as the catalogue declares them. */
 export const DIAGNOSTIC_CATALOGUE: {
   readonly [code: string]: DiagnosticCodeDoc;
 } = {
@@ -306,6 +306,14 @@ export const DIAGNOSTIC_CATALOGUE: {
     docs: "A gear's code resolves a contract from the `ClientHub` --\n`hub.get::<dyn Trait>()` -- that it neither consumes nor provides, and\nlinks no provider of through `deps`. The call compiles and finds nothing\nat run time, or finds a client the composition never planned: whether it\ncan be remote, and where its provider runs, are decided from declarations\nthis call does not have. Read from syntax, so a warning.",
     requiresEvidence: false,
   },
+  GBX0216: {
+    code: "GBX0216",
+    title: "a provided contract has no `provide(...)` in the description",
+    severity: "warning",
+    domain: "validate",
+    docs: "A gear carries `#[toolkit::provides(contract = ...)]` and its\ndescription declares no `provide(...)` for that contract.\n\nThe attribute is the fact (ADR `cpt-gearbox-adr-macro-projected-catalogue`):\nthe runtime registers the provider whatever the description says, and a\nconsumer elsewhere is bound to it. So the provider is projected from the\nattribute -- its transports as written -- against the contract another\ndescription already locates, and the resolver binds consumers to it. What\nis missing is only what `provide(...)` declares: the REST base path and the\nlocal factory, the generator's inputs. A contract no description locates\ngives the provider nothing to stand on, and no consumer edge can name it,\nso it is not reported.",
+    requiresEvidence: false,
+  },
   GBX0301: {
     code: "GBX0301",
     title: "unknown gear",
@@ -488,6 +496,14 @@ export const DIAGNOSTIC_CATALOGUE: {
     docs: "A profile's `platform_auth` cannot be applied as written: `api-gateway`,\nwhich carries the platform credential to the hubs and workers, is not\nselected, or its `internal_auth` names another provider. Two answers to\none question are not merged; the description keeps one.",
     requiresEvidence: false,
   },
+  GBX0327: {
+    code: "GBX0327",
+    title: "a selected Cargo feature compiles a gear the product does not plan",
+    severity: "error",
+    domain: "topology",
+    docs: "A Cargo feature the product selects for a gear compiles another\n`#[toolkit::gear]` in the same crate -- one behind `#[cfg(feature = ...)]`\nthat the description's own build leaves out -- and that gear is not\ndescribed, or not in the product.\n\nLinking the crate registers every gear it compiles, so the binary would\nrun a gear the lock knows nothing about: no placement, no configuration,\nno bindings, none of the checks a selected gear gets. gears-rust\n`cf-api-contracts` is the live case: `features = [\"grpc-server\"]` adds\n`api-contracts-grpc`. The catalogue evaluates each of the crate's\nfeatures added to the description's build (`cfg(feature)`, `all`, `any`,\n`not`, with the crate's own feature implications); a gate needing two\nfeatures at once that neither implies is not seen.",
+    requiresEvidence: false,
+  },
   GBX0321: {
     code: "GBX0321",
     title: "gear is at design maturity",
@@ -663,6 +679,14 @@ export const DIAGNOSTIC_CATALOGUE: {
     severity: "error",
     domain: "binding",
     docs: "A requester reaches `cluster` remotely, and the cluster gear does not\nprovide the contract it needs over gRPC\n(ADR `cpt-gearbox-adr-product-placement` section 4).\n\nThe SDK's remote client speaks gRPC to the primitive's service and to the\nprofile service it resolves the scope through; a provider that does not\ndeclare them is a binding the runtime cannot make.",
+    requiresEvidence: false,
+  },
+  GBX0419: {
+    code: "GBX0419",
+    title: "a host publishes GTS documents to a registry it spawns",
+    severity: "error",
+    domain: "binding",
+    docs: "The host publishes GTS documents to a registry in a worker it spawns.\n\nThe host must finish publication before it starts any worker. Without\na pinned endpoint, a registry in a worker cannot answer in time, even\nwhen a different gear anchors that worker. The runtime either rejects\nthe binding during preparation or times out waiting for admission.",
     requiresEvidence: false,
   },
   GBX0501: {
@@ -925,7 +949,7 @@ export const DIAGNOSTIC_CATALOGUE: {
     title: "a gear attribute argument is not modelled by this tool",
     severity: "warning",
     domain: "runtime-gap",
-    docs: "A gear attribute argument the platform accepts and this tool does not\nmodel.\n\n**A field promised this and showed it to nobody.**\n`ProjectedGear::unmodelled` said it recorded unknown arguments \"so a\nfuture macro argument surfaces as a known gap instead of a silent\nomission\", and it had one writer and no reader outside its own unit test,\nwhich said as much in a comment.\n\nSince the attributes are read by the shared toolkit model (gears-rust\nADR `toolkit/0006`) there is no second grammar to fall behind: an\nargument the model does not know is the model's error, reported at the\nargument (`GBX0102`), exactly as the macro refuses it. What remains is\ndrift between the model and the catalogue -- an argument the model reads\nand the catalogue has no field for (`gts_publication`,\n`lifecycle.stop_timeout_fn`, `lifecycle.ready_warn_after`). That is how\n`one_per_installation` arrived too -- ADR\n`cpt-gearbox-adr-one-per-installation` leans on this field by name.\n\nIn this range rather than `Validate` because it is not the description\nauthor's mistake: it is a claim about another repository -- that its\nmacro takes an argument this tool drops -- and the range exists for\nclaims of that kind, which is why every code in it must cite what it is\nreading.",
+    docs: "A gear attribute argument the platform accepts and this tool does not\nmodel.\n\n**A field promised this and showed it to nobody.**\n`ProjectedGear::unmodelled` said it recorded unknown arguments \"so a\nfuture macro argument surfaces as a known gap instead of a silent\nomission\", and it had one writer and no reader outside its own unit test,\nwhich said as much in a comment.\n\nSince the attributes are read by the shared toolkit model (gears-rust\nADR `toolkit/0006`) there is no second grammar to fall behind: an\nargument the model does not know is the model's error, reported at the\nargument (`GBX0102`), exactly as the macro refuses it. What remains is\ndrift between the model and the catalogue -- an argument the model reads\nand the catalogue has no field for (`lifecycle.stop_timeout_fn`,\n`lifecycle.ready_warn_after`). That is how `one_per_installation` and\n`gts_publication` arrived too -- ADR\n`cpt-gearbox-adr-one-per-installation` leans on this field by name.\nThe same code covers what the catalogue carries but cannot place: a\n`gts_publication` with something to publish whose registry contract no\ndescribed SDK locates, a consumption the runtime wires and the resolver\ncannot see.\n\nIn this range rather than `Validate` because it is not the description\nauthor's mistake: it is a claim about another repository -- that its\nmacro takes an argument this tool drops -- and the range exists for\nclaims of that kind, which is why every code in it must cite what it is\nreading.",
     requiresEvidence: true,
   },
   GBX0609: {

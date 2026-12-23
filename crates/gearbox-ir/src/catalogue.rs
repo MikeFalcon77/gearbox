@@ -292,6 +292,39 @@ pub struct LifecycleDecl {
     pub await_ready: bool,
 }
 
+/// What a gear's `gts_publication(...)` declares: GTS documents the runtime
+/// publishes for it, and waits to see admitted, before any application `init`.
+///
+/// Projected from `#[toolkit::gear]`; nothing about it is declared in GDL.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct GtsPublicationDecl {
+    /// The crates whose `gts_declarations()` are published, as written
+    /// (`crate` is the gear's own).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crates: Vec<String>,
+
+    /// The function that builds the config-only documents, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entities: Option<String>,
+
+    /// The publisher adapter module, the toolkit model's default applied
+    /// (`::types_registry_sdk::publication`).
+    pub publisher: String,
+
+    /// The contract the publisher's `Registry` names: the client the
+    /// runtime wires into this gear's `ClientHub` view before `init` -- a
+    /// local provider when the process has one, the publisher's resolving
+    /// client otherwise. A publication with something to publish is a
+    /// consumption of it, and the gear's `consumes` carries it as one
+    /// (`<gear>#contract.gts-publication[0]`, critical) unless the gear
+    /// declares the consumption itself.
+    ///
+    /// Read from the publisher module's own source; `None` when that module is
+    /// not one the catalogue can read (a publisher in no described SDK).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<ContractId>,
+}
+
 /// Something a gear listens on.
 ///
 /// `config_key` is the real per-gear configuration key, not an invention: the
@@ -585,11 +618,28 @@ pub struct GearDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<LifecycleDecl>,
 
+    /// What `gts_publication(...)` publishes for this gear, if anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gts_publication: Option<GtsPublicationDecl>,
+
+    /// The other gears this gear's crate compiles when a product adds one
+    /// Cargo feature to the description's build: feature name to the
+    /// `#[toolkit::gear(name)]`s it brings in, sorted.
+    ///
+    /// Projected from the crate's `#[cfg(...)]` gates and its `[features]`
+    /// implications; empty for a crate whose gears do not depend on features.
+    /// gears-rust `cf-api-contracts`: `{"grpc-server": ["api-contracts-grpc"]}`.
+    /// A product selecting such a feature links a gear it must also plan
+    /// (GBX0327).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub feature_gears: BTreeMap<String, Vec<String>>,
+
     /// Contracts this gear provides.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub provides: Vec<ProviderDescriptor>,
 
-    /// Declared contract edges. Severable, unlike `colocated_deps`.
+    /// Declared contract edges. Severable, unlike `colocated_deps`. Also
+    /// the consumption a non-empty `gts_publication` makes of its registry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub consumes: Vec<Requirement>,
 

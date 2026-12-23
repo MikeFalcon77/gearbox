@@ -132,30 +132,49 @@ const CONFIG_METHODS: &[&str] = &[
 
 /// The type a gear deserializes its configuration into, by ident.
 ///
-/// **Two spellings, and both are in the tree.** `api-gateway` turbofishes the
-/// type onto the call; `grpc-hub` and the nine others annotate the binding and
-/// let inference carry it:
+/// The type may appear on the call or on the binding. For example:
 ///
 /// ```rust,ignore
 /// ctx.config_or_default::<crate::config::ApiGatewayConfig>()   // turbofish
 /// let cfg: GrpcHubConfig = ctx.config_or_default()?;           // annotation
 /// ```
 ///
-/// Reading only the first would report "no configuration" for ten of the eleven
-/// configured gears. Looking for `src/config.rs` instead would miss `grpc-hub`,
-/// whose struct lives in `src/gear.rs`.
+/// The mini-chat model-policy plugin passes the value to a helper. In
+/// `validated(ctx.config_or_default()?)?`, the parameter of `validated`
+/// identifies the configuration as `PolicyConfig`.
+///
+/// **What is not the configuration's type.** Test code (test-only files, and
+/// `#[cfg(test)]` / `#[test]` items in the rest): a test deserializes whatever
+/// fixture it likes. And a read through `GtsPublicationInputs`, the view the
+/// `gts_publication(entities = ...)` function gets of the same section before
+/// `init`: `static-authn-plugin` reads only the vendor and priority there
+/// (`StaticAuthNPluginInstanceProbe`) and its whole configuration from
+/// `GearCtx`. Such a read is the root only when the gear has no other, because
+/// then it is the only statement of the section's type there is.
 ///
 /// # Errors
 /// Returns [`ConfigRootError::Ambiguous`] when the crate deserializes more than
 /// one distinct type as its config.
 pub fn project_config_root(files: &[RustFile]) -> Result<Option<String>, ConfigRootError> {
-    let mut found = Vec::new();
-    for file in files {
-        let mut visitor = RootVisitor {
-            files,
-            found: &mut found,
-        };
+    let tests = crate::scan::test_only_files(files);
+    let mut visitor = RootVisitor {
+        files,
+        callables: callables(files, &tests),
+        impl_self: Vec::new(),
+        publication_inputs: Vec::new(),
+        found: Vec::new(),
+        published: Vec::new(),
+    };
+    for file in files.iter().filter(|f| !tests.contains(&f.relative)) {
         syn::visit::visit_file(&mut visitor, &file.ast);
+    }
+    let RootVisitor {
+        mut found,
+        published,
+        ..
+    } = visitor;
+    if found.is_empty() {
+        found = published;
     }
     found.sort();
     found.dedup();
@@ -167,41 +186,323 @@ pub fn project_config_root(files: &[RustFile]) -> Result<Option<String>, ConfigR
     }
 }
 
+/// The type name `GtsPublicationInputs` is spelled with, behind any reference.
+const PUBLICATION_INPUTS: &str = "GtsPublicationInputs";
+
 struct RootVisitor<'a> {
     files: &'a [RustFile],
-    found: &'a mut Vec<String>,
+    /// The crate's non-test functions, read once rather than per call.
+    callables: Vec<Callable<'a>>,
+    /// The type of each enclosing `impl`, innermost last; what `Self::f`
+    /// resolves against. `None` for a self type with no plain ident.
+    impl_self: Vec<Option<String>>,
+    /// The parameters of the enclosing functions typed `GtsPublicationInputs`,
+    /// one frame per function being visited.
+    publication_inputs: Vec<Vec<String>>,
+    /// Types the gear's configuration is read into from `GearCtx`.
+    found: Vec<String>,
+    /// Types the same section is read into through `GtsPublicationInputs`.
+    published: Vec<String>,
 }
 
-/// Whether a `ctx.config*()` call appears anywhere inside an expression.
-///
-/// A search rather than a match on one shape: `?`, `.await`, `.unwrap()` and
-/// `.expect(..)` all sit between the binding and the call in the tree, and
-/// enumerating the wrappers would leave the next one unread.
-fn calls_config(expr: &syn::Expr) -> bool {
-    struct Search(bool);
-    impl<'ast> syn::visit::Visit<'ast> for Search {
-        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-            if CONFIG_METHODS.iter().any(|m| call.method == *m) {
-                self.0 = true;
-            }
-            syn::visit::visit_expr_method_call(self, call);
+/// Which reader a config call goes through.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    Gear,
+    Publication,
+}
+
+impl RootVisitor<'_> {
+    /// Whether `receiver` is a parameter typed `GtsPublicationInputs` of the
+    /// function being visited.
+    fn reader_of(&self, receiver: &syn::Expr) -> Reader {
+        let named = match receiver {
+            syn::Expr::Path(path) => path.path.get_ident().map(ToString::to_string),
+            _ => None,
+        };
+        match (named, self.publication_inputs.last()) {
+            (Some(name), Some(frame)) if frame.contains(&name) => Reader::Publication,
+            _ => Reader::Gear,
         }
     }
-    let mut search = Search(false);
-    syn::visit::visit_expr(&mut search, expr);
-    search.0
+
+    /// The reader of the first config call anywhere inside an expression.
+    ///
+    /// A search rather than a match on one shape: `?`, `.await`, `.unwrap()`
+    /// and `.expect(..)` all sit between the binding and the call in the tree,
+    /// and enumerating the wrappers would leave the next one unread.
+    fn config_call_in(&self, expr: &syn::Expr) -> Option<Reader> {
+        struct Search<'v, 'a> {
+            visitor: &'v RootVisitor<'a>,
+            reader: Option<Reader>,
+        }
+        impl<'ast> syn::visit::Visit<'ast> for Search<'_, '_> {
+            fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+                if self.reader.is_none() && CONFIG_METHODS.iter().any(|m| call.method == *m) {
+                    self.reader = Some(self.visitor.reader_of(&call.receiver));
+                }
+                syn::visit::visit_expr_method_call(self, call);
+            }
+        }
+        let mut search = Search {
+            visitor: self,
+            reader: None,
+        };
+        syn::visit::visit_expr(&mut search, expr);
+        search.reader
+    }
+
+    /// The reader of `expr` when `expr` *is* a config call, and whether what it
+    /// hands over is still the call's `Result` (`true`) or its value.
+    ///
+    /// Seen through what keeps the deserialized type intact: `?`, `.unwrap()`
+    /// and `.expect(..)` unwrap it; `.map_err(..)`, `.context(..)` and
+    /// `.with_context(..)` keep the `Result` and change only its error; `&`,
+    /// parentheses and `.await` change nothing. `oidc-authn-plugin` hands
+    /// `ctx.config().map_err(anyhow::Error::from)` to
+    /// `fn resolved(cfg: anyhow::Result<OidcAuthNGearConfig>)`.
+    ///
+    /// Stricter than [`Self::config_call_in`] on purpose: a call's argument is
+    /// typed by the callee's parameter only when nothing else touches the
+    /// value. `warn_open_lists(&cfg.config().admission)` hands over a field of
+    /// what an accessor named `config` returned, and recording the parameter's
+    /// `AdmissionConfig` there would name a second configuration that is not.
+    fn config_call_is(&self, expr: &syn::Expr) -> Option<(Reader, bool)> {
+        let unwrapped = |inner: Option<(Reader, bool)>| inner.map(|(reader, _)| (reader, false));
+        match expr {
+            syn::Expr::Try(e) => unwrapped(self.config_call_is(&e.expr)),
+            syn::Expr::Await(e) => self.config_call_is(&e.base),
+            syn::Expr::Reference(e) => self.config_call_is(&e.expr),
+            syn::Expr::Paren(e) => self.config_call_is(&e.expr),
+            syn::Expr::MethodCall(call) if call.method == "unwrap" || call.method == "expect" => {
+                unwrapped(self.config_call_is(&call.receiver))
+            }
+            syn::Expr::MethodCall(call)
+                if call.method == "map_err"
+                    || call.method == "context"
+                    || call.method == "with_context" =>
+            {
+                self.config_call_is(&call.receiver)
+            }
+            syn::Expr::MethodCall(call) if CONFIG_METHODS.iter().any(|m| call.method == *m) => {
+                Some((self.reader_of(&call.receiver), true))
+            }
+            _ => None,
+        }
+    }
+
+    fn record(&mut self, reader: Reader, ident: String) {
+        match reader {
+            Reader::Gear => self.found.push(ident),
+            Reader::Publication => self.published.push(ident),
+        }
+    }
+
+    /// Visit a function body with its `GtsPublicationInputs` parameters known.
+    fn in_function(&mut self, sig: &syn::Signature, visit: impl FnOnce(&mut Self)) {
+        let inputs = sig
+            .inputs
+            .iter()
+            .filter_map(|arg| match arg {
+                syn::FnArg::Typed(typed) => Some(typed),
+                syn::FnArg::Receiver(_) => None,
+            })
+            .filter(|typed| type_ident(&typed.ty).as_deref() == Some(PUBLICATION_INPUTS))
+            .filter_map(|typed| match &*typed.pat {
+                syn::Pat::Ident(ident) => Some(ident.ident.to_string()),
+                _ => None,
+            })
+            .collect();
+        self.publication_inputs.push(inputs);
+        visit(self);
+        self.publication_inputs.pop();
+    }
+}
+
+/// A function the crate declares outside test code.
+struct Callable<'a> {
+    /// The ident of the `impl`'s self type, or `None` for a free function.
+    owner: Option<String>,
+    sig: &'a syn::Signature,
+}
+
+/// Every non-test function in `files`, free or in an `impl`, inline `mod`
+/// blocks included.
+///
+/// Test code is left out for the reason the visitor skips it: a test helper
+/// that shares a production helper's name would otherwise make the name
+/// ambiguous and the production read unrecognised.
+fn callables<'a>(
+    files: &'a [RustFile],
+    tests: &std::collections::BTreeSet<PathBuf>,
+) -> Vec<Callable<'a>> {
+    fn walk<'a>(items: &'a [syn::Item], out: &mut Vec<Callable<'a>>) {
+        for item in items {
+            match item {
+                syn::Item::Fn(f) if !crate::scan::is_test_fn(&f.attrs) => out.push(Callable {
+                    owner: None,
+                    sig: &f.sig,
+                }),
+                // A self type with no plain ident cannot be named as `T::f`,
+                // and its functions must not pass for free ones.
+                syn::Item::Impl(imp) if !crate::scan::is_test_only(&imp.attrs) => {
+                    let Some(owner) = type_ident(&imp.self_ty) else {
+                        continue;
+                    };
+                    for inner in &imp.items {
+                        if let syn::ImplItem::Fn(f) = inner
+                            && !crate::scan::is_test_fn(&f.attrs)
+                        {
+                            out.push(Callable {
+                                owner: Some(owner.clone()),
+                                sig: &f.sig,
+                            });
+                        }
+                    }
+                }
+                syn::Item::Mod(m) if !crate::scan::is_test_only(&m.attrs) => {
+                    if let Some((_, inner)) = &m.content {
+                        walk(inner, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for file in files.iter().filter(|f| !tests.contains(&f.relative)) {
+        walk(&file.ast.items, &mut out);
+    }
+    out
+}
+
+impl<'a> RootVisitor<'a> {
+    /// The parameter types of the one function `func` can name, or `None`
+    /// when it names none or several.
+    ///
+    /// Resolved by qualifier, not by the last segment alone:
+    /// `Arc::new(ctx.config::<PluginConfig>()?)` must not take the parameter
+    /// of the crate's only `fn new`, `Pool::new(opts: PoolOptions)`. `Self::f`
+    /// names a function of the enclosing `impl`'s type, `T::f` one of `T`'s
+    /// (a capitalised qualifier is a type, by Rust's naming convention), and a
+    /// bare `f` or a module path `checks::f` a free function.
+    fn callee_parameters(&self, func: &syn::ExprPath) -> Option<Vec<&'a syn::Type>> {
+        if func.qself.is_some() {
+            return None;
+        }
+        let segments: Vec<&syn::PathSegment> = func.path.segments.iter().collect();
+        let (name, qualifier) = match segments.as_slice() {
+            [.., qualifier, name] => (name, Some(qualifier.ident.to_string())),
+            [name] => (name, None),
+            [] => return None,
+        };
+        let owner = match qualifier {
+            Some(q) if q == "Self" => Some(self.impl_self.last()?.clone()?),
+            Some(q) if q.starts_with(char::is_uppercase) => Some(q),
+            _ => None,
+        };
+        let mut matching = self
+            .callables
+            .iter()
+            .filter(|c| c.sig.ident == name.ident && c.owner == owner);
+        let only = matching.next()?;
+        if matching.next().is_some() {
+            return None;
+        }
+        Some(
+            only.sig
+                .inputs
+                .iter()
+                .filter_map(|arg| match arg {
+                    syn::FnArg::Typed(typed) => Some(&*typed.ty),
+                    syn::FnArg::Receiver(_) => None,
+                })
+                .collect(),
+        )
+    }
 }
 
 impl<'ast> syn::visit::Visit<'ast> for RootVisitor<'_> {
+    // Test code first: none of it says what a deployed gear reads.
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        if !crate::scan::is_test_only(&item.attrs) {
+            syn::visit::visit_item_mod(self, item);
+        }
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if !crate::scan::is_test_only(&item.attrs) {
+            self.impl_self.push(type_ident(&item.self_ty));
+            syn::visit::visit_item_impl(self, item);
+            self.impl_self.pop();
+        }
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if !crate::scan::is_test_fn(&item.attrs) {
+            self.in_function(&item.sig, |v| syn::visit::visit_item_fn(v, item));
+        }
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        if !crate::scan::is_test_fn(&item.attrs) {
+            self.in_function(&item.sig, |v| syn::visit::visit_impl_item_fn(v, item));
+        }
+    }
+
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         if CONFIG_METHODS.iter().any(|m| call.method == *m)
             && let Some(turbofish) = call.turbofish.as_ref()
             && let Some(syn::GenericArgument::Type(ty)) = turbofish.args.first()
             && let Some(ident) = type_ident(ty)
         {
-            self.found.push(ident);
+            let reader = self.reader_of(&call.receiver);
+            self.record(reader, ident);
         }
         syn::visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        // `validated(ctx.config_or_default()?)`: the argument's type is the
+        // called function's parameter type, when that is a struct this crate
+        // declares -- the same gate the annotation form applies. The arguments
+        // are read first: almost no call hands over a config read, and those
+        // that do not need no callee resolved.
+        let reads: Vec<(usize, Reader, bool)> = call
+            .args
+            .iter()
+            .enumerate()
+            .filter_map(|(at, arg)| {
+                self.config_call_is(arg)
+                    .map(|(reader, still_result)| (at, reader, still_result))
+            })
+            .collect();
+        if !reads.is_empty()
+            && let syn::Expr::Path(func) = &*call.func
+            && let Some(params) = self.callee_parameters(func)
+            && params.len() == call.args.len()
+        {
+            for (at, reader, still_result) in reads {
+                let Some(&ty) = params.get(at) else {
+                    continue;
+                };
+                // A `Result` handed over whole is typed by the parameter's `Ok`.
+                let ty = if still_result {
+                    match type_ident(ty).as_deref() {
+                        Some("Result") => first_type_argument(ty),
+                        _ => None,
+                    }
+                } else {
+                    Some(ty)
+                };
+                if let Some(ident) = ty.and_then(type_ident)
+                    && find_struct(self.files, &ident).is_some()
+                {
+                    self.record(reader, ident);
+                }
+            }
+        }
+        syn::visit::visit_expr_call(self, call);
     }
 
     fn visit_local(&mut self, local: &'ast syn::Local) {
@@ -211,11 +512,11 @@ impl<'ast> syn::visit::Visit<'ast> for RootVisitor<'_> {
         // binding's `usize`; a config type is a struct, and `usize` is not one.
         if let syn::Pat::Type(pat) = &local.pat
             && let Some(init) = local.init.as_ref()
-            && calls_config(&init.expr)
+            && let Some(reader) = self.config_call_in(&init.expr)
             && let Some(ident) = type_ident(&pat.ty)
             && find_struct(self.files, &ident).is_some()
         {
-            self.found.push(ident);
+            self.record(reader, ident);
         }
         syn::visit::visit_local(self, local);
     }

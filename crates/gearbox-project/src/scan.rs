@@ -371,6 +371,15 @@ pub fn is_test_only(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
+/// `#[test]`, `#[tokio::test]` and the like, or a `cfg(test)` function: a test
+/// function, whatever runs it.
+pub(crate) fn is_test_fn(attrs: &[syn::Attribute]) -> bool {
+    is_test_only(attrs)
+        || attrs
+            .iter()
+            .any(|a| a.path().segments.last().is_some_and(|s| s.ident == "test"))
+}
+
 fn meta_is_test(meta: &syn::Meta) -> bool {
     match meta {
         syn::Meta::Path(p) => p.is_ident("test"),

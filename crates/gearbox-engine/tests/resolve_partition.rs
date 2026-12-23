@@ -141,12 +141,14 @@ fn the_severable_edge_actually_moves_a_gear_out() {
     let worker = &local.partition.applications[1];
     assert_eq!(worker.kind, ApplicationKind::Worker);
     // The moved gear, plus the tenant authenticator the product includes so the
-    // worker can serve REST at all (GBX0417), with what `deps` links to it.
+    // worker can serve REST at all (GBX0417), with its plugin. `types-registry`
+    // is no longer dragged along: authn-resolver *consumes*
+    // `PlatformTypesRegistryApi` instead of linking the registry through
+    // `deps`, so it reaches the gateway's registry remotely.
     assert_eq!(
         worker.gears,
         vec![
             gid("api-contracts"),
-            gid("types-registry"),
             gid("authn-resolver"),
             gid("static-authn-plugin"),
         ]

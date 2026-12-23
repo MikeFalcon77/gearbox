@@ -152,6 +152,14 @@ pub fn resolve_at(
     // The same shape, for features: a gear declares which deployment kinds a
     // feature belongs to, and only a resolution knows which one is being built.
     crate::feature_check::check(catalogue, intent, &[profile], &uri, &mut diagnostics);
+    // And what a selected feature compiles beyond the described gear.
+    crate::feature_check::check_gated_gears(
+        catalogue,
+        intent,
+        &|id| closure.contains(id),
+        &uri,
+        &mut diagnostics,
+    );
     // **On this path too, and that is the point of it.** `validate` alone would
     // leave the one caller that matters uncovered: `generate` and the Studio
     // both come through here, and a binding to a provider the build will not
@@ -268,6 +276,14 @@ pub fn resolve_at(
         bindings::report_env_limits(&derived, &uri, &mut diagnostics);
         bindings::report_wiring_key_skew(catalogue, &derived, &uri, &mut diagnostics);
         structural::check_builtin_host_providers(&partition, &derived, &uri, &mut diagnostics);
+        structural::check_publication_to_spawned_registry(
+            catalogue,
+            &partition,
+            d,
+            &derived,
+            &uri,
+            &mut diagnostics,
+        );
         derived
     });
 

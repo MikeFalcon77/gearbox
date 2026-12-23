@@ -3,7 +3,8 @@
 //! The grammar is the toolkit model's, so these do not re-test it. They pin
 //! what Gearbox does with the model's record: a `bool` argument, an argument
 //! the model does not know (an error at that argument, never a dropped key),
-//! what the catalogue cannot carry (a GBX0608 gap), the model's defaults, the
+//! what the catalogue cannot carry (a GBX0608 gap) and what it does
+//! (`gts_publication`), the model's defaults, the
 //! rules that need the item (its generics, on a struct or an enum), and the owner of each
 //! consumer's client.
 
@@ -364,14 +365,81 @@ fn a_generic_gear_without_gts_publication_projects() {
     assert_eq!(projected.struct_ident, "G");
 }
 
-/// Read by the model, real to the runtime, and not a field the catalogue has,
-/// so it is a gap rather than a silent drop. Before the model it was worse: the
-/// hand-written parser knew only one nested list, and Event Broker's gear did
-/// not project at all.
+/// Read by the model and carried, not reported as a gap: the publication is a
+/// product fact -- its expansion wires the publisher's registry client into the
+/// hub. The model's default publisher is applied when none is written. Before
+/// the model it was worse: the hand-written parser knew only one nested list,
+/// and Event Broker's gear did not project at all.
 #[test]
-fn gts_publication_is_read_and_reported_as_a_gap() {
-    let projected = parse(r#"name = "x", gts_publication(crates = [x_sdk])"#);
-    assert_eq!(projected.unmodelled, ["gts_publication"]);
+fn gts_publication_is_projected_with_the_models_default_publisher() {
+    let projected = parse(r#"name = "x", gts_publication(crates = [crate, x_sdk])"#);
+    assert!(
+        projected.unmodelled.is_empty(),
+        "{:?}",
+        projected.unmodelled
+    );
+    let publication = projected.gts_publication.expect("a publication");
+    assert_eq!(publication.crates, ["crate", "x_sdk"]);
+    assert_eq!(publication.entities, None);
+    assert_eq!(publication.publisher, "::types_registry_sdk::publication");
+}
+
+/// A written publisher and an entities function are kept as written.
+#[test]
+fn gts_publication_keeps_a_written_publisher_and_entities() {
+    let publication = parse(
+        r#"name = "x", gts_publication(entities = Self::documents, publisher = test_support::fake_publisher)"#,
+    )
+    .gts_publication
+    .expect("a publication");
+    assert!(publication.crates.is_empty());
+    assert_eq!(publication.entities.as_deref(), Some("Self::documents"));
+    assert_eq!(publication.publisher, "test_support::fake_publisher");
+}
+
+#[test]
+fn a_gear_without_gts_publication_has_none() {
+    assert_eq!(parse(r#"name = "x""#).gts_publication, None);
+}
+
+/// The registry a publisher wires is its `Registry` alias, read from the
+/// publisher module -- `publication.rs` or `publication/mod.rs` -- and nowhere
+/// else.
+#[test]
+fn the_publisher_registry_is_read_from_its_module() {
+    let sdk = [
+        rust_file("lib.rs", "pub mod publication; pub trait Unrelated {}"),
+        rust_file(
+            "publication.rs",
+            "pub type Registry = dyn crate::PlatformTypesRegistryApi;\n\
+             pub const PROVIDER: &str = \"types-registry\";",
+        ),
+    ];
+    assert_eq!(
+        crate::gear::project_publisher_registry(&sdk, &["publication"]).as_deref(),
+        Some("PlatformTypesRegistryApi")
+    );
+    let nested = [rust_file(
+        "publication/mod.rs",
+        "pub type Registry = dyn Send + crate::RegistryApi;",
+    )];
+    assert_eq!(
+        crate::gear::project_publisher_registry(&nested, &["publication"]).as_deref(),
+        Some("RegistryApi")
+    );
+    // Another module's alias, a non-trait alias, or no module: nothing.
+    assert_eq!(
+        crate::gear::project_publisher_registry(&sdk, &["other"]),
+        None
+    );
+    let not_dyn = [rust_file(
+        "publication.rs",
+        "pub type Registry = Arc<Client>;",
+    )];
+    assert_eq!(
+        crate::gear::project_publisher_registry(&not_dyn, &["publication"]),
+        None
+    );
 }
 
 /// The gear macro takes an enum, so the model reads a plain enum gear with
@@ -519,5 +587,16 @@ fn the_event_broker_shape_projects() {
         "the consumes sit above the gear, so their clients are the gear's: {:?}",
         projected.consumes
     );
-    assert_eq!(projected.unmodelled, ["gts_publication"]);
+    assert!(
+        projected.unmodelled.is_empty(),
+        "{:?}",
+        projected.unmodelled
+    );
+    assert_eq!(
+        projected
+            .gts_publication
+            .as_ref()
+            .map(|p| p.crates.as_slice()),
+        Some(["event_broker_sdk".to_owned()].as_slice())
+    );
 }

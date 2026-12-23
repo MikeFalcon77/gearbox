@@ -349,8 +349,7 @@ test.describe("validation is a stage, not a doorway", () => {
     //
     // **The DOM half is back, because the corpus now has such a proposal.**
     // `GBX0120` reports a required configuration field that nothing supplies,
-    // and `event-broker` is the gear that carries two of them: `mode` and
-    // `default_storage_backend` are required, and `EventBrokerConfig` declares
+    // and `event-broker` requires `mode`. `EventBrokerConfig` declares
     // no container default. So adding it without configuring it introduces a
     // diagnostic the current resolution does not have, which is exactly the
     // subtraction section 6 performs.

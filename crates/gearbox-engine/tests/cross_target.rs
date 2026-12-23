@@ -152,14 +152,18 @@ fn a_product_composes_the_same_gears_and_bindings_on_every_target() {
                     );
                     continue;
                 }
-                if binding.mode == ResolvedBindingMode::Remote {
-                    assert!(
-                        !matches!(declaration, DeploymentProfileDecl::Embedded { .. }),
-                        "{product}/{profile}: an embedded profile has nothing to call remotely: \
-                         {} -> {}",
-                        binding.consumer,
-                        binding.provider
-                    );
+                assert!(
+                    binding.mode != ResolvedBindingMode::Remote
+                        || !matches!(declaration, DeploymentProfileDecl::Embedded { .. }),
+                    "{product}/{profile}: an embedded profile has nothing to call remotely: \
+                     {} -> {}",
+                    binding.consumer,
+                    binding.provider
+                );
+                // A profile-scoped plugin's own edges (its GTS publication to
+                // the registry) go with the plugin, which is not compared.
+                if scoped.contains(&binding.consumer) {
+                    continue;
                 }
                 bindings.insert((
                     binding.consumer.to_string(),

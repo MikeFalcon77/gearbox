@@ -65,23 +65,20 @@ fn the_closure_pulls_in_gears_nobody_selected() {
     let r = resolve(&cat, &prod, &pid("dev"));
     assert!(!r.has_errors(), "{:#?}", r.diagnostics);
 
-    let selected: Vec<String> = prod
-        .selected_gears
-        .iter()
-        .map(|s| s.gear.to_string())
-        .collect();
-    // Not selected, and in the product anyway -- this is the finding.
-    for pulled in ["grpc-hub", "types-registry"] {
-        assert!(
-            !selected.contains(&pulled.to_owned()),
-            "{pulled} is selected"
-        );
-        assert!(
-            r.closure.contains(&gid(pulled)),
-            "{pulled} should be pulled in by co-location; closure is {:?}",
-            r.closure.ids()
-        );
-    }
+    // Not selected, and in the product anyway -- this is the finding. Only
+    // `grpc-hub` is left of it in this product: api-gateway's `deps` name it
+    // alone since the gateway consumes `AuthNResolverApi` instead of linking
+    // authn-resolver, and types-registry is selected because nothing links it.
+    let pulled = gid("grpc-hub");
+    assert!(
+        !prod.selected_gears.iter().any(|s| s.gear == pulled),
+        "{pulled} is selected"
+    );
+    assert!(
+        r.closure.contains(&pulled),
+        "{pulled} should be pulled in by co-location; closure is {:?}",
+        r.closure.ids()
+    );
 }
 
 #[test]
@@ -113,18 +110,28 @@ fn every_gear_can_say_why_it_is_here() {
 
 #[test]
 fn a_gear_reached_twice_keeps_both_reasons() {
-    // `authn-resolver` is named in the description *and* reached from
-    // `api-gateway`'s co-location. Both reasons matter, and the second is the one
-    // that surprises: deleting the `use_gear` line would not remove the gear,
+    // A gear named in the description *and* reached from another's
+    // co-location. Both reasons matter, and the second is the one that
+    // surprises: deleting the `use_gear` line would not remove the gear,
     // because the closure pulls it in regardless. Keeping only the first reason
     // would make the description look load-bearing when it is not.
+    //
+    // `grpc-hub` is the case the corpus has: api-gateway's `deps = [grpc_hub]`,
+    // and integration-demo names it as well. Named here on top of payments-demo.
     require!(cat, prod);
+    let mut prod = prod;
+    let mut hub = prod.selected_gears[0].clone();
+    hub.gear = gid("grpc-hub");
+    hub.config.clear();
+    hub.plugins.clear();
+    hub.features.clear();
+    prod.selected_gears.push(hub);
     let r = resolve(&cat, &prod, &pid("dev"));
     let reasons = r
         .closure
         .members
-        .get(&gid("authn-resolver"))
-        .expect("authn-resolver is in the closure");
+        .get(&gid("grpc-hub"))
+        .expect("grpc-hub is in the closure");
 
     assert!(
         reasons.contains(&InclusionReason::Selected),

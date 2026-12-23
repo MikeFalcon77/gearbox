@@ -57,8 +57,7 @@ pub struct ProjectedGear {
     /// Recorded rather than dropped so it surfaces as a known gap instead of a
     /// silent omission; `merge` reports it as `GBX0608`. These are arguments
     /// the model reads and [`ProjectedGear`] has no field for:
-    /// `gts_publication`, `lifecycle.stop_timeout_fn`,
-    /// `lifecycle.ready_warn_after`.
+    /// `lifecycle.stop_timeout_fn`, `lifecycle.ready_warn_after`.
     ///
     /// An argument the model itself does not know is not here: the model
     /// rejects it, as the macro does, and [`project_gear`] returns that error at
@@ -105,6 +104,29 @@ pub struct ProjectedGear {
     /// So the runtime cannot enforce it and this tool must
     /// (ADR `cpt-gearbox-adr-one-per-installation`).
     pub one_per_installation: bool,
+
+    /// What `gts_publication(...)` declares, the model's default publisher
+    /// applied; `None` when the attribute has no such section.
+    pub gts_publication: Option<ProjectedGtsPublication>,
+}
+
+/// The GTS documents a gear has the runtime publish -- and admit -- before any
+/// application `init`, as `gts_publication(...)` declares them.
+///
+/// A fact about the product and not only about the macro's expansion: the
+/// expansion wires the publisher's registry client into the `ClientHub` (a
+/// local provider if the process has one, its resolving client otherwise), so
+/// a publishing gear needs that registry reachable, and its code may resolve
+/// it from the hub without a `#[toolkit::consumes]` of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectedGtsPublication {
+    /// `crates = [...]` as written, `crate` included.
+    pub crates: Vec<String>,
+    /// `entities = path`, the function building config-only documents.
+    pub entities: Option<String>,
+    /// The publisher adapter module: `publisher = ...`, or the model's
+    /// default when that is not written.
+    pub publisher: String,
 }
 
 /// Project the facts `#[toolkit::gear]` owns, and those of the
@@ -148,11 +170,14 @@ pub fn project_gear(site: &crate::attribute::AttributeSite<'_>) -> syn::Result<P
         .lifecycle
         .as_ref()
         .map(|l| project_lifecycle(l, &written_lifecycle_keys(site.attr), &mut unmodelled));
-    if gear.gts_publication.is_some() {
-        // Read by the model and real to the runtime, but the catalogue has no
-        // field for it: drift, reported as GBX0608 rather than dropped.
-        unmodelled.push("gts_publication".to_owned());
-    }
+    let gts_publication =
+        gear.gts_publication
+            .as_ref()
+            .map(|publication| ProjectedGtsPublication {
+                crates: publication.crates.iter().map(path_text).collect(),
+                entities: publication.entities.as_ref().map(path_text),
+                publisher: path_text(&publication.publisher),
+            });
 
     let colocated_deps = gear.dep_gear_names();
     Ok(ProjectedGear {
@@ -174,7 +199,54 @@ pub fn project_gear(site: &crate::attribute::AttributeSite<'_>) -> syn::Result<P
         provides: project_provides(site.item_attrs)?,
         consumes: project_consumes(ident, site.item_attrs)?,
         one_per_installation: gear.one_per_installation,
+        gts_publication,
     })
+}
+
+/// The trait a GTS publisher module's `Registry` alias names, by ident.
+///
+/// `files` is the publisher's crate and `module` the path below its root
+/// (`["publication"]` for `::types_registry_sdk::publication`). The
+/// `gts_publication(...)` expansion registers `<publisher>::Registry` in the
+/// `ClientHub`, and the default publisher declares it as
+/// `pub type Registry = dyn crate::PlatformTypesRegistryApi;`. `None` when the
+/// module is not in `files` or declares no `Registry` trait-object alias.
+#[must_use]
+pub fn project_publisher_registry(
+    files: &[crate::scan::RustFile],
+    module: &[&str],
+) -> Option<String> {
+    use std::path::PathBuf;
+
+    // `publication` is `publication.rs` or `publication/mod.rs`; the crate root
+    // is `lib.rs`.
+    let candidates: Vec<PathBuf> = if module.is_empty() {
+        vec![PathBuf::from("lib.rs")]
+    } else {
+        let stem: PathBuf = module.iter().collect();
+        vec![stem.with_extension("rs"), stem.join("mod.rs")]
+    };
+    files
+        .iter()
+        .filter(|f| candidates.contains(&f.relative))
+        .flat_map(|f| &f.ast.items)
+        .find_map(|item| match item {
+            syn::Item::Type(alias) if alias.ident == "Registry" => match &*alias.ty {
+                syn::Type::TraitObject(object) => object.bounds.iter().find_map(|b| match b {
+                    syn::TypeParamBound::Trait(t) => {
+                        // Auto traits may precede the registry trait in a dyn alias.
+                        let name = t.path.segments.last()?.ident.to_string();
+                        match name.as_str() {
+                            "Send" | "Sync" | "Unpin" | "UnwindSafe" | "RefUnwindSafe" => None,
+                            _ => Some(name),
+                        }
+                    }
+                    _ => None,
+                }),
+                _ => None,
+            },
+            _ => None,
+        })
 }
 
 /// Refuse `#[toolkit::provides]` / `#[toolkit::consumes]` on an enum gear, at
